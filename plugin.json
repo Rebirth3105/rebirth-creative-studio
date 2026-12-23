@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "rebirth-creative-studio",
+  "version": "0.2.2",
+  "description": "Free-first music and video production copilot with a companion local studio for real microphone recording, browser audio editing, project files, video timelines and FFmpeg rendering.",
+  "author": {"name": "Howard woods", "email": "wkb7nswzww@privaterelay.appleid.com"},
+  "keywords": ["music", "video", "audio editing", "video editing", "lyrics", "Afrobeats", "production", "FFmpeg", "human voice recording", "creative studio"],
+  "extensions": {"com.openai": {"interface": {
+    "displayName": "REBIRTH CREATIVE STUDIO",
+    "shortDescription": "Music & video production studio",
+    "longDescription": "A free-first music and video production copilot. Includes a companion local web studio source for genuine human microphone recording, browser audio playback and WAV editing, project saving, video clip preview/timeline, and optional FFmpeg backend rendering. AI music/video models are optional integrations and are never represented as connected unless configured. Human voice recording is the default; no text-to-speech substitution.",
+    "developerName": "Howard woods",
+    "category": "Creativity",
+    "capabilities": ["Chat", "Creative assistance"],
+    "defaultPrompt": ["Help me record and produce my own vocals.", "Plan an Afrobeats song and music video.", "Help me edit audio or video with free tools."]
+  }}}
+}

@@ -1,0 +1,16 @@
+{
+  "interface": {
+    "capabilities": ["Chat", "Creative assistance"],
+    "category": "Creativity",
+    "defaultPrompt": ["Help me record and produce my own vocals.", "Plan an Afrobeats song and music video.", "Help me edit audio or video with free tools."],
+    "developerName": "Howard woods",
+    "displayName": "REBIRTH CREATIVE STUDIO",
+    "longDescription": "A free-first music and video production copilot with a companion local web studio source for genuine human microphone recording, browser audio playback and WAV export, project saving, video preview/timeline, and optional FFmpeg rendering. AI models are optional and never claimed connected unless configured.",
+    "shortDescription": "Music & video production studio"
+  },
+  "name": "rebirth-creative-studio",
+  "version": "0.2.2",
+  "description": "Free-first music and video production studio with a companion local web app.",
+  "author": {"name": "Howard woods", "email": "wkb7nswzww@privaterelay.appleid.com"},
+  "keywords": ["music", "video", "audio editing", "human voice recording", "FFmpeg"]
+}
