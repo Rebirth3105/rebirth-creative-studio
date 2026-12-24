@@ -8,7 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from auth_routes import get_auth_db, router as auth_router
+from auth_routes import _memory_hits, _memory_lock, get_auth_db, router as auth_router
 from models import Base
 from projects import router as projects_router
 
@@ -17,6 +17,8 @@ class ProjectOwnershipTests(unittest.IsolatedAsyncioTestCase):
     TEST_PASSWORD = "p" * 16
 
     async def asyncSetUp(self):
+        with _memory_lock:
+            _memory_hits.clear()
         self.engine = create_engine(
             "sqlite://",
             connect_args={"check_same_thread": False},
