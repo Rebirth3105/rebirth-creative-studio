@@ -23,6 +23,11 @@ class FakeRunwayAdapter:
         return ProviderHealth(True, "test provider healthy")
 
 
+class FakeStorage:
+    def assert_ready(self):
+        return None
+
+
 class FakeRegistry:
     def __init__(self):
         self.adapter = FakeRunwayAdapter()
@@ -76,12 +81,15 @@ class ProviderJobApiTests(unittest.IsolatedAsyncioTestCase):
             "AI_VIDEO_API_KEY": "x" * 32,
             "AI_COST_ESTIMATE_MARGIN": "1.2",
             "AI_USER_DAILY_BUDGET_USD": "10.00",
+            "MAX_USER_STORAGE_BYTES": "2000000",
         })
         self.env.start()
         self.registry_patch = patch("jobs.build_provider_registry", return_value=FakeRegistry())
         self.registry_patch.start()
         self.queue_patch = patch("jobs.enqueue_provider_job")
         self.enqueue = self.queue_patch.start()
+        self.storage_patch = patch("jobs.S3MediaStorage", return_value=FakeStorage())
+        self.storage_patch.start()
         csrf = (await self.client.get("/api/auth/csrf")).json()["csrf_token"]
         registered = await self.client.post(
             "/api/auth/register",
@@ -101,6 +109,7 @@ class ProviderJobApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.registry_patch.stop()
         self.queue_patch.stop()
+        self.storage_patch.stop()
         await self.client.aclose()
         self.env.stop()
         Base.metadata.drop_all(self.engine)
