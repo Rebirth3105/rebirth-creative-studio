@@ -9,7 +9,7 @@ function nav(view){
     document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===view));
     document.querySelectorAll('.nav').forEach(x=>x.classList.toggle('active',x.dataset.view===view));
     if(view==='projects')renderProjectInfo();
-    if(view==='video'){renderVisualizerAudioOptions();renderCloudVisualizerAssets();renderConsentAssetOptions();}
+    if(view==='video'){renderVisualizerAudioOptions();renderCloudVisualizerAssets();renderConsentAssetOptions();renderImageSourceOptions();}
 }
 
 document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>nav(b.dataset.view));
