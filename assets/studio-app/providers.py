@@ -106,6 +106,8 @@ class ProviderRegistry:
         for capability, (provider_env, key_env) in PROVIDER_ENV.items():
             provider_id = self._environ.get(provider_env, "").strip()
             has_key = bool(self._environ.get(key_env, "").strip())
+            provider_key = self._environ.get(f"{provider_id.upper()}_API_KEY", "").strip() if provider_id else ""
+            has_key = has_key or bool(provider_key)
             adapter = self._adapters.get(provider_id) if provider_id else None
 
             if not provider_id:
