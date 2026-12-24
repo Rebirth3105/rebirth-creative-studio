@@ -275,6 +275,7 @@ function renderTracks(){
     const el=$('audioTracks');
     el.innerHTML='';
     el.className=audioItems.length?'tracks':'tracks empty';
+    renderVisualizerAudioOptions();
 
     if(!audioItems.length){
         el.textContent='Import audio or record a vocal take to begin.';
@@ -309,7 +310,6 @@ function renderTracks(){
         el.append(row);
     });
 
-    renderVisualizerAudioOptions();
     persist();
 }
 
@@ -319,7 +319,7 @@ function renderVisualizerAudioOptions(){
     const previous=select.value;
     select.replaceChildren();
     if(!audioItems.length){
-        const option=document.createElement('option');option.value='';option.textContent='Import audio in Audio Editor first';select.append(option);return;
+        const option=document.createElement('option');option.value='';option.textContent='Import audio in Audio Editor first';select.append(option);setVisualizerAudioSource();return;
     }
     audioItems.forEach((item,index)=>{
         const option=document.createElement('option');option.value=String(index);option.textContent=item.name;select.append(option);
