@@ -29,6 +29,7 @@ class RunwayVideoRequestTests(unittest.TestCase):
 
     def test_output_url_allowlist_rejects_non_provider_hosts(self):
         self.assertTrue(_allowed_output_host("https://cdn.runwayml.com/output.mp4"))
+        self.assertTrue(_allowed_output_host("https://dnznrvs05pmza.cloudfront.net/output.mp4"))
         self.assertFalse(_allowed_output_host("http://cdn.runwayml.com/output.mp4"))
         self.assertFalse(_allowed_output_host("https://127.0.0.1/private"))
 
