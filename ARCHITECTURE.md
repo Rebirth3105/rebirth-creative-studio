@@ -9,7 +9,11 @@
 - Optional video export streams uploads in 1 MiB chunks, caps each clip at 250 MiB and aggregate uploads at 500 MiB, and bounds each FFmpeg stage to 10 minutes. It still runs in the web request and is not a durable background render job.
 - Lyrics generation is a deterministic local English template, not an AI model.
 - Microphone capture uses the browser MediaRecorder API and records the user's actual microphone.
-- Invite-only authentication and revocable session primitives now exist, but no project/job/media endpoint enforces per-user ownership yet. There is no configured object-storage bucket or configured Redis service. PostgreSQL ORM models/migration, private S3 presigned-storage service, Redis/RQ queue/worker code, real OpenAI Responses, ElevenLabs Music, and Runway PixVerse V7 adapters now exist. No database, bucket, or Redis service is provisioned, no API credentials are configured, and no authenticated endpoint creates jobs or uploads.
+- Invite-only authentication and revocable session primitives now exist, but no project/job/media endpoint enforces per-user ownership yet. There is no configured object-storage bucket or configured Redis service. PostgreSQL ORM models/migration, private S3 presigned-storage service, Redis/RQ queue/worker code, real OpenAI Responses, ElevenLabs Music, and Runway PixVerse V7 adapters now exist. No database, bucket, or Redis service is provisioned, no API credentials are configured, and no authenticated endpoint creates provider jobs or asset uploads.
+
+## Cloud project status
+
+The `/api/projects` routes now create, list, read, update, and import local JSON project manifests with strict owner_id filtering. The My Projects UI has invite-only sign-in, cloud manifest save/load, and retains the local JSON backup workflow. Import creates a new cloud record and never overwrites the local project. Only metadata and lyrics are persisted; audio/video bytes and browser object URLs are not uploaded. The project API requires a configured PostgreSQL database and authenticated session.
 
 ## Authentication status
 
@@ -42,9 +46,11 @@ Speech synthesis, singing vocals, instrumental generation, full-song generation,
 | Durable queue/worker | PARTIAL | Redis/RQ worker supports provider health checks, durable task IDs, cancellation polling and terminal states; no Redis provisioned |
 | Private S3 storage service | PARTIAL | Presigned upload/download and key validation implemented; no bucket provisioned or authenticated endpoint |
 | Relational schema | PARTIAL | SQLAlchemy models and Alembic migration committed; no live DB provisioned or API integration |
-| Persistent projects/media | NOT IMPLEMENTED | localStorage and ephemeral browser/server files only |
+| Persistent project manifests | PARTIAL | Authenticated PostgreSQL CRUD and local JSON import implemented; database not provisioned |
+| Persistent audio/video media | NOT IMPLEMENTED | Original media remains browser-local; no authenticated S3 asset endpoints |
 | Authentication and sessions | PARTIAL | Invite-only Argon2/JWT sessions, DB revocation and CSRF routes; no sign-in UI, email verification or password reset |
-| Asset/project ownership enforcement | NOT IMPLEMENTED | No authenticated project, asset, or job APIs yet |
+| Project ownership enforcement | PARTIAL | Project manifest API filters by authenticated owner; no asset/job API yet |
+| Asset ownership enforcement | NOT IMPLEMENTED | No authenticated asset endpoints |
 | FFmpeg render backgrounding | NOT IMPLEMENTED | Existing render endpoint remains synchronous; provider jobs have a separate RQ worker foundation |
 | Production deployment verification | UNVERIFIED | Must be checked in the hosting dashboard and with live media tests |
 
