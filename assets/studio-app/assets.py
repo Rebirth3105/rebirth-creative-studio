@@ -187,7 +187,7 @@ def serve_provider_source_media(
         ConsentRecord.owner_id == asset.owner_id, ConsentRecord.provider == "runway",
         ConsentRecord.purpose == IMAGE_CONSENT_PURPOSE,
         ConsentRecord.rights_confirmed.is_(True), ConsentRecord.revoked_at.is_(None),
-    ).first()
+    ).with_for_update().first()
     if consent is None:
         raise HTTPException(403, "Image-processing consent is no longer active.")
     try:
