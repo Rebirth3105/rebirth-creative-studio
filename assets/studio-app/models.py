@@ -135,6 +135,7 @@ class ConsentRecord(Base):
 class UsageRecord(Base):
     __tablename__ = "usage_records"
     __table_args__ = (
+        UniqueConstraint("job_id", name="uq_usage_job"),
         Index("ix_usage_owner_created", "owner_id", "created_at"),
         Index("ix_usage_provider_created", "provider", "created_at"),
     )
