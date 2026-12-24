@@ -8,7 +8,7 @@ from auth import decode_session_token, hash_password, issue_session_token, verif
 
 class AuthenticationPrimitiveTests(unittest.TestCase):
     def test_argon2_password_hash_verifies_without_plaintext_storage(self):
-        password = "Correct-Horse-Battery-42"
+        password = "p" * 16
         hashed = hash_password(password)
         self.assertNotEqual(hashed, password)
         self.assertTrue(verify_password(hashed, password))
