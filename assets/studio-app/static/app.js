@@ -18,10 +18,12 @@ function setStatus(id,msg){
 }
 
 function persist(){
-    project.tracks=[
-        ...audioItems.map(x=>({name:x.name,type:'audio',duration:x.duration||0})),
-        ...videoItems.map(x=>({name:x.name,type:'video',duration:x.duration||0}))
-    ];
+    if(!project.cloudManifestOnly){
+        project.tracks=[
+            ...audioItems.map(x=>({name:x.name,type:'audio',duration:x.duration||0})),
+            ...videoItems.map(x=>({name:x.name,type:'video',duration:x.duration||0}))
+        ];
+    }
     project.lyrics=$('lyricsText').value;
     project.songTitle=$('songTitle').value;
     localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
@@ -228,6 +230,7 @@ function renderTakes(){
         const add=document.createElement('button');
         add.textContent='Add to audio editor';
         add.onclick=()=>{
+            project.cloudManifestOnly=false;
             audioItems.push({name:t.name,url:t.url,file:null,blob:t.blob,duration:0});
             renderTracks();
             nav('audio');
@@ -256,6 +259,7 @@ $('audioFiles').onchange=async e=>{
             });
         }catch{}
 
+        project.cloudManifestOnly=false;
         audioItems.push({name:file.name,url,file,duration});
     }
 
@@ -393,6 +397,7 @@ $('videoFiles').onchange=async e=>{
             metaVideo.onerror=()=>resolve(0);
         });
 
+        project.cloudManifestOnly=false;
         videoItems.push({name:file.name,file,url,duration});
     }
 
@@ -520,6 +525,8 @@ $('importProject').onchange=async e=>{
     try{
         const p=JSON.parse(await e.target.files[0].text());
         project=p;
+        project.cloudManifestOnly=false;
+        delete project.cloudId;
 
         $('lyricsText').value=p.lyrics||'';
         $('songTitle').value=p.songTitle||'';
@@ -579,3 +586,158 @@ async function loadCapabilities(){
 
 loadLocal();
 loadCapabilities();
+
+/* INVITE-ONLY ACCOUNT AND CLOUD PROJECT SYNC */
+
+function readCookie(name){
+    const prefix=name+'=';
+    const part=document.cookie.split(';').map(x=>x.trim()).find(x=>x.startsWith(prefix));
+    return part?decodeURIComponent(part.slice(prefix.length)):'';
+}
+
+async function csrfValue(){
+    let token=readCookie('rebirth_csrf');
+    if(token)return token;
+    const response=await fetch('/api/auth/csrf',{credentials:'same-origin'});
+    if(!response.ok)throw Error('Could not obtain a CSRF token.');
+    const data=await response.json();
+    return data.csrf_token||readCookie('rebirth_csrf');
+}
+
+async function studioApi(path,options={}){
+    const method=(options.method||'GET').toUpperCase();
+    const headers={...(options.headers||{})};
+    if(method!=='GET'){
+        headers['X-CSRF-Token']=await csrfValue();
+        if(options.body)headers['Content-Type']='application/json';
+    }
+    const response=await fetch(path,{...options,method,headers,credentials:'same-origin'});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw Error(data.detail||('Request failed ('+response.status+').'));
+    return data;
+}
+
+async function refreshAccount(){
+    const status=$('accountStatus');
+    if(!status)return;
+    try{
+        const user=await studioApi('/api/auth/me');
+        status.textContent='Signed in as '+user.email;
+        await loadCloudProjects();
+    }catch(error){
+        status.textContent='Not signed in. Cloud projects require an account.';
+        $('cloudProjects').textContent='Sign in to view private cloud projects.';
+    }
+}
+
+async function loadCloudProjects(){
+    const container=$('cloudProjects');
+    if(!container)return;
+    try{
+        const data=await studioApi('/api/projects');
+        container.replaceChildren();
+        const projects=data.projects||[];
+        if(!projects.length){
+            container.textContent='No cloud projects yet. Save the current project to create one.';
+            return;
+        }
+        for(const item of projects){
+            const row=document.createElement('div');
+            row.className='cloud-project-row';
+            const title=document.createElement('span');
+            title.textContent=item.title;
+            const open=document.createElement('button');
+            open.textContent='Open';
+            open.onclick=()=>openCloudProject(item.id);
+            row.append(title,open);
+            container.append(row);
+        }
+    }catch(error){
+        container.textContent=error.message;
+    }
+}
+
+async function openCloudProject(id){
+    try{
+        const data=await studioApi('/api/projects/'+encodeURIComponent(id));
+        project={...(data.manifest||{}),cloudId:data.id,cloudManifestOnly:true};
+        audioItems=[];
+        videoItems=[];
+        takes=[];
+        $('lyricsText').value=project.lyrics||'';
+        $('songTitle').value=project.songTitle||'';
+        renderTracks();
+        renderVideoTracks();
+        localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
+        setStatus('saveState','Cloud manifest loaded; original media remains local');
+        renderProjectInfo();
+    }catch(error){
+        alert('Could not open cloud project: '+error.message);
+    }
+}
+
+async function saveCloudProject(){
+    try{
+        persist();
+        const manifest=JSON.parse(localStorage.getItem('rebirthStudioProject')||'{}');
+        const title=String(project.name||project.songTitle||'Untitled Project').slice(0,240);
+        const body=JSON.stringify({title,manifest});
+        const path=project.cloudId?('/api/projects/'+encodeURIComponent(project.cloudId)):'/api/projects';
+        const data=await studioApi(path,{method:project.cloudId?'PUT':'POST',body});
+        project.cloudId=data.id;
+        localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
+        setStatus('saveState','Saved locally and to private cloud project storage');
+        $('accountStatus').textContent='Cloud save complete.';
+        await loadCloudProjects();
+    }catch(error){
+        $('accountStatus').textContent='Cloud save failed: '+error.message;
+    }
+}
+
+$('accountRegister').onclick=async()=>{
+    try{
+        await studioApi('/api/auth/register',{
+            method:'POST',
+            body:JSON.stringify({
+                email:$('accountEmail').value,
+                password:$('accountPassword').value,
+                invite_code:$('accountInvite').value
+            })
+        });
+        $('accountPassword').value='';
+        $('accountInvite').value='';
+        await refreshAccount();
+    }catch(error){
+        $('accountStatus').textContent='Registration failed: '+error.message;
+    }
+};
+
+$('accountLogin').onclick=async()=>{
+    try{
+        await studioApi('/api/auth/login',{
+            method:'POST',
+            body:JSON.stringify({
+                email:$('accountEmail').value,
+                password:$('accountPassword').value
+            })
+        });
+        $('accountPassword').value='';
+        await refreshAccount();
+    }catch(error){
+        $('accountStatus').textContent='Sign in failed: '+error.message;
+    }
+};
+
+$('accountLogout').onclick=async()=>{
+    try{
+        await studioApi('/api/auth/logout',{method:'POST',body:'{}'});
+        $('accountStatus').textContent='Signed out.';
+        $('cloudProjects').textContent='Sign in to view private cloud projects.';
+    }catch(error){
+        $('accountStatus').textContent='Sign out failed: '+error.message;
+    }
+};
+
+$('saveCloudProject').onclick=saveCloudProject;
+
+refreshAccount();
