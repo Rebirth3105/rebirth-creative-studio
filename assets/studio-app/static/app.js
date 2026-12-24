@@ -641,6 +641,7 @@ async function refreshAccount(){
     }catch(error){
         status.textContent='Not signed in. Cloud projects require an account.';
         $('cloudProjects').textContent='Sign in to view private cloud projects.';
+        $('cloudJobs').textContent='Sign in to view provider jobs.';
     }
 }
 
