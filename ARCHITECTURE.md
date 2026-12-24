@@ -1,96 +1,164 @@
-# REBIRTH CREATIVE STUDIO 2.0 — Architecture and project state
+# REBIRTH CREATIVE STUDIO 2.0 — Architecture and implementation status
 
-## Current deployed architecture
+## Release baseline: current main/live application
 
-- FastAPI application in `assets/studio-app/server.py`.
-- Static HTML, CSS and browser JavaScript in `assets/studio-app/`.
+The production baseline remains the existing FastAPI/browser studio on the main branch. This feature work has not been merged or deployed.
+
+- FastAPI backend: `assets/studio-app/server.py`.
+- Static HTML/CSS/JavaScript frontend in `assets/studio-app/`.
 - Docker image installs FFmpeg and starts one Uvicorn web process.
-- Browser projects are stored in localStorage; media is held in browser memory/object URLs until downloaded.
-- Optional video export streams uploads in 1 MiB chunks, caps each clip at 250 MiB and aggregate uploads at 500 MiB, and bounds each FFmpeg stage to 10 minutes. It still runs in the web request and is not a durable background render job.
-- Lyrics generation is a deterministic local English template, not an AI model.
-- Microphone capture uses the browser MediaRecorder API and records the user's actual microphone.
-- Invite-only authentication and revocable session primitives now exist, but no project/job/media endpoint enforces per-user ownership yet. There is no configured object-storage bucket or configured Redis service. PostgreSQL ORM models/migration, private S3 presigned-storage service, Redis/RQ queue/worker code, real OpenAI Responses, ElevenLabs Music, and Runway PixVerse V7 adapters now exist. No database, bucket, or Redis service is provisioned, no API credentials are configured, and no authenticated endpoint creates provider jobs or asset uploads.
+- Existing local project workflow uses browser localStorage and JSON import/export.
+- Existing recording uses the browser MediaRecorder API and captures the actual microphone.
+- Existing Lyrics Studio template generation is deterministic, English-only, and not an AI model.
+- Existing video export runs FFmpeg in the HTTP request. It streams uploads in 1 MiB chunks, caps each clip at 250 MiB and aggregate uploads at 500 MiB, and limits each FFmpeg stage to 10 minutes.
+- The main/live application does not yet include the cloud/auth/provider features described below.
 
-## Cloud project status
+## Feature branch implementation
 
-The `/api/projects` routes now create, list, read, update, import local JSON manifests, list immutable versions, and restore a prior version as a new revision with strict owner_id filtering and optimistic concurrency. The My Projects UI has invite-only sign-in, cloud manifest save/load, and retains the local JSON backup workflow. Import creates a new cloud record and never overwrites the local project. Only metadata and lyrics are persisted; audio/video bytes and browser object URLs are not uploaded. The project API requires a configured PostgreSQL database and authenticated session.
+The feature branch adds the following backend and UI foundations while retaining the existing app:
 
-## Authentication status
+- Typed provider capability contracts, adapter registry, health checks, and safe capability reporting.
+- Real server-side adapters for OpenAI Responses structured lyrics, ElevenLabs Music instrumental/full-song generation, and Runway PixVerse V7 text-to-video.
+- Invite-only authentication, revocable sessions, CSRF checks, and a My Projects sign-in panel.
+- PostgreSQL models and Alembic migration, versioned project-manifest APIs, local JSON import, optimistic concurrency, and restore.
+- Authenticated provider-job estimate, submit, status, and cancellation APIs with explicit cost confirmation, user/global budget limits, active-job quotas, and idempotency.
+- Redis/RQ worker and private S3-compatible storage services.
+- Owner-protected generated-asset metadata and short-lived signed-download routes.
+- Documentation, provider research, environment placeholders, and automated tests.
 
-Invite-only registration, Argon2 password hashing, signed 12-hour HttpOnly sessions, database-backed revocation, double-submit CSRF, and login/register rate limiting are implemented. Registration is disabled unless `REGISTRATION_INVITE_CODE` is set. Production must set `AUTH_SECRET_KEY`, HTTPS `APP_BASE_URL`, and Redis for distributed rate limiting. Email verification, password reset, MFA, admin roles, sign-in UI, and ownership-protected project/job/media routes are not implemented. See [AUTHENTICATION.md](docs/AUTHENTICATION.md).
+These are code implementations, not proof that production services are provisioned or that a provider has generated valid media. No production infrastructure, provider credentials, or paid provider calls were used.
+
+## HTTP API surface on the feature branch
+
+| Route | Purpose | Protection / current limitation |
+|---|---|---|
+| `GET /api/capabilities` | Safe provider/capability status | Does not expose credentials |
+| `GET /api/auth/csrf` | Obtain CSRF token | Same-origin |
+| `POST /api/auth/register` | Invite-only account creation | Requires CSRF, invitation code, database |
+| `POST /api/auth/login` | Create session | Requires CSRF, database |
+| `POST /api/auth/logout` | Revoke session | Requires CSRF, database |
+| `GET /api/auth/me` | Current account | Authenticated |
+| `GET/POST /api/projects` | List/create project manifests | Authenticated; POST requires CSRF |
+| `GET/PUT /api/projects/{id}` | Read/update owned manifest | Owner-filtered; PUT requires expected version and CSRF |
+| `POST /api/projects/import-local` | Import browser JSON as a new record | Does not overwrite local data |
+| `GET /api/projects/{id}/versions` | List immutable project versions | Owner-filtered |
+| `GET /api/projects/{id}/versions/{version}` | Read a historical version | Owner-filtered |
+| `POST /api/projects/{id}/restore/{version}` | Restore as a new version | Owner-filtered and CSRF-protected |
+| `POST /api/jobs/estimate` | Health-check provider and calculate estimate | Authenticated; no job submitted |
+| `POST /api/jobs` | Create paid provider job | Authenticated, CSRF, explicit cost confirmation, budget/quota checks |
+| `GET /api/jobs` and `GET /api/jobs/{id}` | List/read owned jobs | Owner-filtered |
+| `POST /api/jobs/{id}/cancel` | Cancel queued or supported running jobs | Owner-filtered and CSRF-protected |
+| `GET /api/assets/{id}` | Read generated asset metadata | Owner-filtered |
+| `GET /api/assets/{id}/download` | Obtain a five-minute signed download URL | Owner-filtered; requires configured private S3 |
+| `POST /api/render-video` | Existing FFmpeg concatenation | Still synchronous; not moved to RQ |
+
+Provider-job APIs are not yet connected to the full Lyrics Studio/Video Editor generation controls. There is no authenticated user-upload endpoint yet.
 
 ## Provider integration boundary
 
-`providers.py` defines typed capability, job, health, and adapter contracts. `ProviderRegistry` reports only safe configuration metadata. A provider is never reported as available solely because an environment variable or API key exists. The OpenAI adapter uses Responses API Structured Outputs for song lyrics and validates the required song sections before saving a LyricsRevision. The ElevenLabs Music adapter supports instrumental generation and complete lyric-led songs with singing direction. The Runway adapter supports asynchronous PixVerse V7 text-to-video tasks. The media adapters perform live API health checks and store completed media in private S3-compatible storage. The ElevenLabs API returns a complete audio mix, not isolated lead-vocal stems. Isolated singing-vocal generation and image-to-video remain unavailable.
+`providers.py` defines typed capability, job, health, and adapter contracts. `ProviderRegistry` reports safe configuration metadata; a configured key alone does not mean the provider is available. Job estimation/submission performs a live provider health check.
 
-Speech synthesis, singing vocals, instrumental generation, full-song generation, and video generation are separate capabilities. Speech synthesis must never be used as a substitute for singing. No provider credentials or storage services are configured in the current environment; real-provider acceptance remains blocked.
+### Implemented adapters
 
-## Current capability matrix
+- **OpenAI Responses:** structured lyrics output with validation of required song sections. Model ID and per-million-token rates are server configuration. It is not a music or singing model.
+- **ElevenLabs Music:** instrumental generation and complete lyric-led song generation with singing direction. The API output is a complete mixed song, not isolated lead-vocal/backing-vocal stems. Real singing quality and intelligibility have not been tested here.
+- **Runway Dev PixVerse V7:** asynchronous text-to-video task submission, polling, cancellation, cost estimation, and S3 persistence. Image-to-video is not enabled in the application.
+
+Speech synthesis is a separate capability and is not used as a substitute for melodic singing. No speech-synthesis adapter is enabled. No real-provider request has been executed.
+
+### Cost approval
+
+- Runway cost is estimated from the documented credit schedule.
+- OpenAI requires current model-specific input/output rates in `OPENAI_LYRICS_INPUT_USD_PER_MILLION_TOKENS` and `OPENAI_LYRICS_OUTPUT_USD_PER_MILLION_TOKENS`.
+- ElevenLabs requires an operator-configured effective plan rate in `ELEVENLABS_MUSIC_COST_PER_MINUTE_USD`; this is an estimate, not an ElevenLabs quote.
+- `AI_COST_ESTIMATE_MARGIN` applies a configurable margin.
+- Paid job submission fails closed if required pricing inputs are absent or the user does not confirm the exact server estimate.
+- `AI_USER_DAILY_BUDGET_USD` is required. `AI_GLOBAL_DAILY_BUDGET_USD` is optional. `MAX_ACTIVE_PROVIDER_JOBS_PER_USER` limits concurrency.
+- Budget accounting reserves estimates; actual provider charges may differ and are not yet reconciled for every provider.
+
+## Cloud projects and authentication
+
+Project manifests are stored in PostgreSQL when configured. The API filters by authenticated owner and supports immutable version history, optimistic concurrency, and restore-as-new-version. Import creates a new record and never overwrites the browser project. The My Projects UI supports invite-only sign-in and cloud manifest save/load, while preserving a local backup before switching workspaces.
+
+Cloud project manifests currently persist metadata and lyrics only. Original audio/video binaries remain local; browser object URLs and data URLs are rejected from cloud manifests.
+
+Authentication uses Argon2 password hashing, signed 12-hour HttpOnly sessions, database-backed token revocation, double-submit CSRF, and invite-only registration. Configure:
+- `AUTH_SECRET_KEY` with a unique random value of at least 32 characters.
+- `REGISTRATION_INVITE_CODE` to enable registration.
+- HTTPS `APP_BASE_URL` so cookies receive the Secure attribute.
+- Redis for distributed rate limiting; without Redis, only a single-process in-memory fallback is available.
+
+Email verification, password reset, MFA, administrator roles, account deletion, and production identity recovery are not implemented.
+
+## Database and media storage
+
+SQLAlchemy models and the initial Alembic migration define users, revocable sessions, projects, immutable project revisions, assets, lyrics revisions, provider jobs, consent records, usage records, and exports. The migration has passed offline SQL validation; it has not been applied to a live PostgreSQL database.
+
+`storage.py` provides S3-compatible private upload/download signing, metadata inspection, generated owner/project-scoped object keys, content validation, and server-side AES256 encryption. The worker stores generated media and creates owned Asset records. The asset API exposes metadata and short-lived signed downloads. User-upload endpoints, consent capture for external media transfer, deletion workflows, lifecycle policies, and backups are not yet implemented. A private bucket and least-privilege credentials must be provisioned before use.
+
+## Background jobs
+
+`jobs.py` persists owner-scoped jobs, checks adapter capability and live health, verifies project ownership, enforces cost confirmation, rate limits, rolling user/global budgets, active-job limits, and idempotency, then enqueues the durable job ID.
+
+`queueing.py` uses Redis/RQ queue `rebirth-provider-jobs`. `worker.py` validates jobs, polls asynchronous providers, records provider-reported progress, stores results, and persists terminal states. The worker has no production Redis service. Automatic retries, stalled-job recovery, dead-letter handling, and durable cancellation for all synchronous providers remain incomplete. Running OpenAI/ElevenLabs synchronous calls cannot be interrupted after submission; the API rejects such cancellation rather than claiming success.
+
+## Current capability matrix (feature branch code, not deployed proof)
 
 | Capability | State | Evidence / limitation |
 |---|---|---|
-| Human microphone recording | WORKING (browser) | MediaRecorder capture; tab-local until downloaded |
-| Local template lyrics | WORKING (limited) | English-only deterministic template |
-| AI lyrics provider | PARTIAL | OpenAI Responses adapter and authenticated cost-confirmed job API implemented; requires API key, model pricing config, database, Redis, and real acceptance test |
-| Instrumental generation | PARTIAL | ElevenLabs Music v2.5 adapter implemented; requires paid API key, cost approval, private S3 and real-output acceptance test |
-| Melodic singing vocals | PARTIAL | ElevenLabs full-song adapter requests lyric-led sung composition; no isolated vocal track; no genuine output verified |
-| Full-song generation | PARTIAL | ElevenLabs Music v2.5 composition-plan adapter implemented; API credentials and cost-approved execution unavailable |
-| Audio import and preview | PARTIAL | Browser-local tracks; basic single-track preview |
-| WAV export | PARTIAL | Browser decoded-buffer export; first track only |
-| MP3 export / mastering | NOT IMPLEMENTED | No encoder/mastering chain |
-| Video import and preview | PARTIAL | Browser-local clips and simple ordering |
-| FFmpeg MP4 concatenation | PARTIAL | Synchronous request; requires server FFmpeg |
-| Text-to-video | PARTIAL | Runway PixVerse V7 adapter, cost estimate, authenticated job submission/status/cancel API implemented; requires API credits, database, Redis, private S3 and real output test |
-| Image-to-video | NOT IMPLEMENTED | No image-to-video adapter or authorized image input flow |
-| Audio-to-video / lip sync | NOT IMPLEMENTED | No provider, consent workflow, or synchronization pipeline |
-| Durable queue/worker | PARTIAL | Redis/RQ worker supports provider health checks, durable task IDs, cancellation polling and terminal states; no Redis provisioned |
-| Private S3 storage service | PARTIAL | Presigned upload/download and key validation implemented; no bucket provisioned or authenticated endpoint |
-| Relational schema | PARTIAL | SQLAlchemy models and Alembic migration committed; no live DB provisioned or API integration |
-| Persistent project manifests | PARTIAL | Authenticated PostgreSQL CRUD and local JSON import implemented; database not provisioned |
-| Persistent audio/video media | PARTIAL | Generated provider outputs are recorded as owned assets and have short-lived signed downloads; no authenticated upload endpoints or configured bucket |
-| Authentication and sessions | PARTIAL | Invite-only Argon2/JWT sessions, DB revocation and CSRF routes; no sign-in UI, email verification or password reset |
-| Project ownership enforcement | PARTIAL | Project manifest API filters by authenticated owner; no asset/job API yet |
-| Asset ownership enforcement | PARTIAL | Asset metadata and signed-download routes enforce owner_id; upload/delete routes are not implemented |
-| FFmpeg render backgrounding | NOT IMPLEMENTED | Existing render endpoint remains synchronous; provider jobs have a separate RQ worker foundation |
-| Production deployment verification | UNVERIFIED | Must be checked in the hosting dashboard and with live media tests |
+| Human microphone recording | WORKING (browser) | MediaRecorder captures actual microphone; recording remains browser-local |
+| Existing local template lyrics | WORKING (limited) | Deterministic English-only template; not AI |
+| AI lyrics | PARTIAL | OpenAI adapter and cost-confirmed job API; no configured key/model rates or real acceptance |
+| Instrumental generation | PARTIAL | ElevenLabs Music adapter/job API; effective plan pricing and real output not verified |
+| Melodic singing vocals | PARTIAL | Lyric-led full-song adapter only; no isolated vocals and no real output verified |
+| Full-song generation | PARTIAL | ElevenLabs Music composition-plan adapter; provider response not tested |
+| Audio import/playback | PARTIAL | Browser-local tracks and basic preview |
+| Multitrack editing/mixing | NOT IMPLEMENTED | No full DSP timeline, automation, bus routing, or effect chain |
+| WAV export | PARTIAL | Browser decoded-buffer export; limited to first track |
+| MP3 export/mastering | NOT IMPLEMENTED | No verified MP3 encoder or mastering chain |
+| Video import/preview | PARTIAL | Browser-local clips and simple ordering |
+| FFmpeg MP4 concatenation | PARTIAL | Synchronous request; no durable render worker |
+| Text-to-video | PARTIAL | Runway adapter, cost-confirmed job API and worker; no provider credentials, S3, Redis or real output test |
+| Image-to-video | NOT IMPLEMENTED | No application workflow |
+| Audio-to-video/lip sync | NOT IMPLEMENTED | No provider workflow, consent capture, or synchronization validation |
+| Project manifest persistence | PARTIAL | Authenticated versioned PostgreSQL API and UI; no live database |
+| Generated media persistence | PARTIAL | S3 service, worker persistence and owner-signed download API; no live bucket |
+| User media upload | NOT IMPLEMENTED | No authenticated upload endpoint or external-provider consent record |
+| Authentication/sessions | PARTIAL | Invite-only Argon2/JWT sessions and CSRF; no email verification, MFA, or password reset |
+| Project ownership | WORKING (API layer) | Project CRUD/history routes enforce owner_id; database not provisioned |
+| Job ownership | WORKING (API layer) | Job routes filter by owner_id; queue not provisioned |
+| Asset ownership | PARTIAL | Metadata and download routes filter by owner_id; no upload/delete API |
+| Durable provider queue | PARTIAL | Redis/RQ code and job API; Redis/worker not provisioned, retry/recovery incomplete |
+| Production deployment | UNVERIFIED | No deployment from this branch; live Render health and media acceptance not checked |
 
-## Provider environment variables
+## Deployment constraints and required services
 
-See `assets/studio-app/.env.example` for placeholders. Secrets belong only in server-side environment configuration. Never place API keys in browser JavaScript or commit actual credentials. Do not configure a paid provider until its official API, permitted use, output format, duration, licensing, pricing, and retention terms have been reviewed.
+The existing Dockerfile supplies one web process and FFmpeg. The repository has no Render infrastructure manifest. A production deployment requires separate PostgreSQL, private S3-compatible storage, Redis, and a Render Background Worker running:
 
-## Deployment constraints
+```bash
+rq worker --url "$REDIS_URL" rebirth-provider-jobs
+```
 
-The current Dockerfile provides one web process and FFmpeg. It does not provision PostgreSQL, Redis, object storage, GPU inference, or a worker service. Render's local filesystem must not be treated as durable project storage. Database, bucket, queue, worker, and provider resources require separate provisioning and explicit cost approval.
+The Render web service must receive server-side environment variables from `assets/studio-app/.env.example`. GPU inference is not expected to run inside the current web container; external providers or a separate GPU worker are required. Render deployment, database migration, bucket creation, and paid provider configuration have not been performed.
 
-## Background job status
+## Migration and safety principles
 
-`queueing.py` enqueues already-persisted provider job IDs into the durable Redis/RQ queue `rebirth-provider-jobs`. `worker.py` validates provider/capability configuration, performs a live adapter health check, records the provider task ID before polling, updates only provider-reported progress, and persists terminal states. RQ job timeout is two hours. No provider adapter is registered in this branch, so real generation jobs are intentionally rejected as unavailable. Configure `REDIS_URL` and deploy a separate Render background worker with `rq worker --url "$REDIS_URL" rebirth-provider-jobs` only after database and provider adapters are ready.
+- Preserve the existing browser JSON import/export workflow.
+- Import local manifests as new cloud records; never silently overwrite local data.
+- Keep original source media immutable; derived assets receive new identifiers.
+- Keep secrets server-side; never return provider keys, storage keys, or permanent public URLs.
+- Do not expose any provider capability as working until a genuine provider response and playable artifact have been verified.
+- Do not enable production services, paid workloads, or destructive data operations without explicit approval.
 
-## Object storage status
+## Remaining implementation and acceptance work
 
-`storage.py` provides S3-compatible private upload POSTs, short-lived download URLs, metadata inspection, and deletion. Object keys are generated under owner/project UUID prefixes; content type, media kind, and a 500 MiB maximum are validated before signing; uploads require server-side AES256 encryption. The module is not exposed through HTTP routes until authentication and owner checks exist. Provision a private bucket, enforce a deny-public-access bucket policy, lifecycle/retention rules, and least-privilege credentials before enabling it.
+1. Add authenticated media upload and consent records for user audio/image transfer.
+2. Connect provider job controls and cost confirmation to Lyrics Studio and Video Editor.
+3. Add media asset history, secure upload/download, quotas, deletion, retention and backups.
+4. Complete audio editor DSP, verified MP3/WAV export, loudness/clipping analysis, and mastering.
+5. Implement source separation, transcription/alignment, image-to-video, authorized audio-to-video, and synchronization.
+6. Move existing FFmpeg rendering into durable background jobs.
+7. Complete retries, stalled-job recovery, observability, email verification, password reset, MFA, and admin authorization.
+8. Provision staging services and credentials, run real-provider tests, validate playable media and restart recovery, then verify Render deployment.
 
-## Database schema status
-
-SQLAlchemy models and an initial Alembic migration now define users, projects, assets, lyrics revisions, provider jobs, consent records, usage records, and exports. The schema includes owner foreign keys, project/revision uniqueness, owner-scoped idempotency, original-asset delete protection, provider/purpose-specific consent history, and estimated versus actual cost fields. The database connection is lazy and requires `DATABASE_URL`. No cloud endpoints use this schema yet because authentication and per-user authorization are not implemented. Run `alembic upgrade head` from `assets/studio-app/` only after provisioning a PostgreSQL database and reviewing the migration against a staging instance.
-
-## Migration principles
-
-- Preserve the existing browser project JSON import/export flow.
-- Add any future migration as an opt-in import that creates new database records.
-- Never overwrite existing browser manifests or source media.
-- Keep originals immutable; derived edits and exports receive new asset/version identifiers.
-- Require authentication and ownership checks before enabling cloud project/media endpoints.
-
-## Implementation sequence
-
-1. Provider contracts, safe status reporting, and configuration documentation.
-2. Provider research and independently testable adapters.
-3. Authentication, PostgreSQL schema/migrations, private object storage, and legacy manifest import.
-4. Durable queue/workers, job lifecycle, cancellation, retries, and idempotency.
-5. Real lyrics/music/singing integrations and validated media assembly.
-6. Audio production/export pipeline.
-7. Real text-to-video and authorized audio-to-video workflows.
-8. Security, deployment, observability, backups, and end-to-end acceptance.
-
-Items marked NOT IMPLEMENTED or UNVERIFIED must not be presented in the UI as working features.
+Items marked PARTIAL, NOT IMPLEMENTED, or UNVERIFIED must not be represented as completed production features.
