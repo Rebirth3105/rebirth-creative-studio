@@ -5,6 +5,7 @@ explicit provider-processing authorization and stores the source audio privately
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import uuid
 from datetime import datetime, timezone
@@ -16,13 +17,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from auth_routes import _rate_limit, get_auth_db, get_current_user, require_csrf
-from models import Asset, Project, Transcript, User
+from models import Asset, ConsentRecord, Project, Transcript, TranscriptionJob, User
+from queueing import enqueue_transcription_job
 from storage import MAX_MEDIA_BYTES, S3MediaStorage
 
 router = APIRouter(prefix="/api/transcriptions", tags=["transcription"])
 API_BASE = "https://api.elevenlabs.io/v1"
 ALLOWED_TYPES = {"audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/mp4", "audio/webm"}
 MAX_TRANSCRIPT_TEXT = 500_000
+CONSENT_TEXT_VERSION = "speech-processing-v1"
+CONSENT_TEXT = "I authorize ElevenLabs to process this audio for transcription and word-level alignment, and confirm that I have the rights to submit it."
 
 
 def _valid_audio_signature(content_type: str, audio: bytes) -> bool:
@@ -142,12 +146,44 @@ async def _provider_post(path: str, *, data: dict[str, str], audio: bytes,
     return result
 
 
-@router.post("")
+def _serialize_task(row: TranscriptionJob) -> dict[str, Any]:
+    result = dict(row.result_json or {})
+    return {
+        "job_id": str(row.id),
+        "operation": row.operation,
+        "state": row.state,
+        "progress": float(row.progress or 0),
+        "transcript_id": result.get("transcript_id") or (str(row.transcript_id) if row.transcript_id else None),
+        "result": result,
+        "error_code": row.error_code,
+        "error_message": row.error_message,
+        "attempt_count": row.attempt_count,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+    }
+
+
+def _enqueue_task(row: TranscriptionJob, db: Session) -> dict[str, Any]:
+    try:
+        enqueue_transcription_job(str(row.id))
+    except Exception:
+        row.state = "FAILED"
+        row.error_code = "queue_unavailable"
+        row.error_message = "Background processing is unavailable. Configure Redis and the transcription worker."
+        row.completed_at = datetime.now(timezone.utc)
+        db.commit()
+        raise HTTPException(503, row.error_message)
+    return _serialize_task(row)
+
+
+@router.post("", status_code=202)
 async def transcribe_audio(
     request: Request,
     project_id: str = Form(...),
     provider_processing_authorized: bool = Form(False),
     rights_confirmed: bool = Form(False),
+    idempotency_key: str = Form(""),
     file: UploadFile = File(...),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_auth_db),
@@ -157,6 +193,16 @@ async def transcribe_audio(
     if not provider_processing_authorized or not rights_confirmed:
         raise HTTPException(400, "Explicit authorization for ElevenLabs processing and confirmation of media rights are required.")
     project = _owned_project(project_id, user, db)
+    key = (idempotency_key or str(uuid.uuid4())).strip()
+    if not key or len(key) > 160:
+        raise HTTPException(422, "A valid transcription idempotency key is required.")
+    existing = db.query(TranscriptionJob).filter(
+        TranscriptionJob.owner_id == user.id,
+        TranscriptionJob.idempotency_key == key,
+    ).first()
+    if existing is not None:
+        await file.close()
+        return _serialize_task(existing)
     content_type = (file.content_type or "").split(";", 1)[0].lower()
     if content_type not in ALLOWED_TYPES:
         raise HTTPException(415, "Unsupported audio type. Use MP3, WAV, M4A or WebM.")
@@ -168,12 +214,15 @@ async def transcribe_audio(
             break
         total += len(chunk)
         if total > MAX_MEDIA_BYTES:
+            await file.close()
             raise HTTPException(413, "Audio exceeds the 500 MiB studio upload limit.")
         chunks.append(chunk)
     await file.close()
     audio = b"".join(chunks)
     if len(audio) < 1024:
         raise HTTPException(422, "Audio file is empty or too short.")
+    if not _valid_audio_signature(content_type, audio):
+        raise HTTPException(415, "Audio bytes do not match the declared media type.")
     if not _api_key():
         raise HTTPException(503, "Speech provider credentials are not configured.")
     storage = S3MediaStorage()
@@ -195,41 +244,45 @@ async def transcribe_audio(
     )
     db.add(asset)
     db.flush()
-    try:
-        result = await _provider_post(
-            "/speech-to-text",
-            data={"model_id": "scribe_v2", "timestamps_granularity": "word"},
-            audio=audio, filename=filename, content_type=content_type,
-        )
-        text = str(result.get("text") or "").strip()
-        if not text or len(text) > MAX_TRANSCRIPT_TEXT or not result.get("words"):
-            raise ValueError("Speech provider returned an empty transcript or no word timings.")
-        words = _validate_words(result.get("words") or [])
-    except HTTPException:
-        db.rollback()
-        try:
-            storage.delete(stored["storage_key"])
-        except Exception:
-            pass
-        raise
-    except ValueError:
-        db.rollback()
-        try:
-            storage.delete(stored["storage_key"])
-        except Exception:
-            pass
-        raise HTTPException(502, "Speech provider returned invalid transcript data.")
-    row = Transcript(
-        owner_id=user.id, project_id=project.id, asset_id=asset.id,
-        provider="elevenlabs", model="scribe_v2", text=text,
-        language_code=result.get("language_code"),
-        language_probability=result.get("language_probability"),
-        words_json=words, characters_json=[],
+    consent = ConsentRecord(
+        owner_id=user.id, asset_id=asset.id, provider="elevenlabs",
+        purpose="speech_processing", consent_text_version=CONSENT_TEXT_VERSION,
+        consent_text_sha256=hashlib.sha256(CONSENT_TEXT.encode("utf-8")).hexdigest(),
+        rights_confirmed=True,
     )
-    db.add(row)
-    db.commit()
-    db.refresh(row)
-    return _serialize(row)
+    task = TranscriptionJob(
+        owner_id=user.id, project_id=project.id, asset_id=asset.id,
+        operation="transcribe", state="QUEUED", idempotency_key=key,
+        progress=0, result_json={},
+    )
+    db.add(consent)
+    db.add(task)
+    try:
+        db.commit()
+        db.refresh(task)
+    except Exception:
+        db.rollback()
+        try:
+            storage.delete(stored["storage_key"])
+        except Exception:
+            pass
+        raise HTTPException(409, "Could not persist the transcription request. Retry with a new idempotency key.")
+    return _enqueue_task(task, db)
+
+
+@router.get("/jobs/{job_id}")
+def get_transcription_job(job_id: str, user: User = Depends(get_current_user),
+                          db: Session = Depends(get_auth_db)):
+    try:
+        parsed = uuid.UUID(job_id)
+    except ValueError:
+        raise HTTPException(404, "Transcription job not found.")
+    row = db.query(TranscriptionJob).filter(
+        TranscriptionJob.id == parsed, TranscriptionJob.owner_id == user.id
+    ).first()
+    if row is None:
+        raise HTTPException(404, "Transcription job not found.")
+    return _serialize_task(row)
 
 
 class TranscriptUpdate(BaseModel):
@@ -269,7 +322,7 @@ def update_transcript(transcript_id: str, body: TranscriptUpdate, request: Reque
     return _serialize(row)
 
 
-@router.post("/{transcript_id}/align")
+@router.post("/{transcript_id}/align", status_code=202)
 async def align_transcript(transcript_id: str, request: Request,
                            user: User = Depends(get_current_user),
                            db: Session = Depends(get_auth_db)):
@@ -283,43 +336,22 @@ async def align_transcript(transcript_id: str, request: Request,
     ).first()
     if asset is None:
         raise HTTPException(404, "Source audio asset not found.")
-    try:
-        storage = S3MediaStorage()
-        response = storage.client.get_object(Bucket=storage.config.bucket, Key=asset.storage_key)
-        body = response["Body"]
-        try:
-            audio = body.read(MAX_MEDIA_BYTES + 1)
-        finally:
-            body.close()
-    except Exception:
-        raise HTTPException(503, "Private source audio could not be retrieved.")
-    if not audio or len(audio) > MAX_MEDIA_BYTES:
-        raise HTTPException(422, "Stored source audio is invalid or exceeds the processing limit.")
-    result = await _provider_post(
-        "/forced-alignment",
-        data={"text": row.text},
-        audio=audio, filename="source-audio", content_type=asset.mime_type,
+    consent = db.query(ConsentRecord).filter(
+        ConsentRecord.owner_id == user.id,
+        ConsentRecord.asset_id == asset.id,
+        ConsentRecord.provider == "elevenlabs",
+        ConsentRecord.purpose == "speech_processing",
+        ConsentRecord.revoked_at.is_(None),
+        ConsentRecord.rights_confirmed.is_(True),
+    ).order_by(ConsentRecord.granted_at.desc()).first()
+    if consent is None:
+        raise HTTPException(403, "Current explicit consent for ElevenLabs speech processing is required.")
+    task = TranscriptionJob(
+        owner_id=user.id, project_id=row.project_id, asset_id=asset.id,
+        transcript_id=row.id, operation="align", state="QUEUED",
+        idempotency_key="align-" + str(uuid.uuid4()), progress=0, result_json={},
     )
-    try:
-        words = _validate_words(result.get("words") or [])
-        characters = result.get("characters") or []
-        if not words:
-            raise ValueError("No word timing data returned.")
-        for item in characters:
-            if (not isinstance(item, dict) or not isinstance(item.get("start"), (int, float))
-                    or not isinstance(item.get("end"), (int, float))
-                    or item["start"] < 0 or item["end"] < item["start"]):
-                raise ValueError("Invalid character timing.")
-        loss = result.get("loss")
-        if loss is not None and (not isinstance(loss, (int, float)) or loss < 0):
-            raise ValueError("Invalid alignment loss.")
-    except ValueError:
-        raise HTTPException(502, "Forced-alignment provider returned invalid timing data.")
-    row.words_json = words
-    row.characters_json = characters
-    row.alignment_loss = float(loss) if loss is not None else None
-    row.aligned_at = datetime.now(timezone.utc)
-    row.updated_at = row.aligned_at
+    db.add(task)
     db.commit()
-    db.refresh(row)
-    return _serialize(row)
+    db.refresh(task)
+    return _enqueue_task(task, db)
