@@ -7,6 +7,8 @@ are copied into private S3-compatible storage.
 from __future__ import annotations
 
 import os
+import hashlib
+import tempfile
 from decimal import Decimal, ROUND_CEILING
 from typing import Any, Mapping
 from urllib.parse import urlparse
@@ -14,7 +16,7 @@ from urllib.parse import urlparse
 import httpx
 
 from providers import Capability, JobState, ProviderHealth, ProviderJob
-from storage import S3MediaStorage
+from storage import MAX_MEDIA_BYTES, S3MediaStorage
 
 
 API_BASE = "https://api.dev.runwayml.com/v1"
@@ -186,16 +188,30 @@ class RunwayTextToVideoAdapter:
         project_id = (context or {}).get("_project_id")
         if not owner_id:
             raise RuntimeError("Owner context is missing; refusing to store provider output.")
-        async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0),
-                                     follow_redirects=False) as client:
-            media_response = await client.get(output[0])
-        if media_response.status_code != 200:
-            raise RuntimeError("Runway video download failed.")
-        content_type = media_response.headers.get("content-type", "video/mp4").split(";", 1)[0].lower()
-        stored = S3MediaStorage().put_bytes(
-            owner_id, str(project_id) if project_id else None,
-            "generated_video", content_type, media_response.content,
-        )
+        content_type = "video/mp4"
+        storage = S3MediaStorage()
+        digest = hashlib.sha256()
+        size_bytes = 0
+        with tempfile.SpooledTemporaryFile(max_size=16 * 1024 * 1024, mode="w+b") as media_file:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0),
+                                         follow_redirects=False) as client:
+                async with client.stream("GET", output[0]) as media_response:
+                    if media_response.status_code != 200:
+                        raise RuntimeError("Runway video download failed.")
+                    reported_type = media_response.headers.get("content-type", "video/mp4").split(";", 1)[0].lower()
+                    if reported_type != "video/mp4":
+                        raise RuntimeError("Runway output was not delivered as an MP4 video.")
+                    async for chunk in media_response.aiter_bytes(1024 * 1024):
+                        size_bytes += len(chunk)
+                        if size_bytes > MAX_MEDIA_BYTES:
+                            raise RuntimeError("Runway video exceeds the 500 MiB storage limit.")
+                        digest.update(chunk)
+                        media_file.write(chunk)
+            media_file.seek(0)
+            stored = storage.put_fileobj(
+                owner_id, str(project_id) if project_id else None,
+                "generated_video", content_type, media_file, size_bytes, digest.hexdigest(),
+            )
         stored.update({
             "provider": self.provider_id,
             "provider_task_id": provider_job_id,
