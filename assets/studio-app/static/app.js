@@ -411,7 +411,8 @@ function renderTracks(){
             updateTimelineUI();
             persist();
         };
-        const bar=document.createElement('div');bar.className='audio-clip-bar';bar.title='Audio clip position and duration';
+        const lane=document.createElement('div');lane.className='audio-clip-lane';
+        const bar=document.createElement('div');bar.className='audio-clip-bar';bar.title='Audio clip position and duration';lane.append(bar);
         const meta=document.createElement('small');
         meta.textContent=fmt(x.duration);
         const remove=document.createElement('button');
@@ -423,7 +424,7 @@ function renderTracks(){
             renderTracks();
             persist();
         };
-        row.append(n,offsetLabel,offset,bar,meta,remove);
+        row.append(n,offsetLabel,offset,lane,meta,remove);
         el.append(row);
     });
     updateTimelineUI();
@@ -599,17 +600,18 @@ function updateTimelineUI(){
     });
     updateTranscriptPlaybackHighlight(timelinePosition);
 }
+let lastActiveTranscriptWord=-1;
 function updateTranscriptPlaybackHighlight(position){
     const words=activeTranscript?.words||[];
     let active=-1;
     for(let i=0;i<words.length;i++){
         if(position>=Number(words[i].start)&&position<=Number(words[i].end)){active=i;break;}
     }
-    document.querySelectorAll('.transcript-word').forEach((row,index)=>{
-        const isActive=index===active;
-        row.classList.toggle('active-word',isActive);
-        if(isActive)row.scrollIntoView({block:'nearest',behavior:'smooth'});
-    });
+    document.querySelectorAll('.transcript-word').forEach((row,index)=>row.classList.toggle('active-word',index===active));
+    if(active!==lastActiveTranscriptWord&&active>=0){
+        document.querySelector('.transcript-word.active-word')?.scrollIntoView({block:'nearest',behavior:'smooth'});
+    }
+    lastActiveTranscriptWord=active;
 }
 function renderTimelineMarkers(words){
     const layer=$('timelineMarkers');if(!layer)return;layer.replaceChildren();
