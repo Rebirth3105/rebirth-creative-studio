@@ -22,6 +22,28 @@ from storage import MAX_MEDIA_BYTES, S3MediaStorage
 API_BASE = "https://api.elevenlabs.io/v1"
 
 
+def build_speech_request(payload: Mapping[str, Any]) -> tuple[str, dict[str, Any], str]:
+    text = str(payload.get("text") or "").strip()
+    voice_id = str(payload.get("voice_id") or "").strip()
+    model_id = str(payload.get("model_id") or "eleven_multilingual_v2").strip()
+    output_format = str(payload.get("output_format") or "mp3_44100_128")
+    if not text or len(text) > 5000:
+        raise ValueError("Speech text must contain 1–5000 characters.")
+    if not voice_id or len(voice_id) > 128 or any(ch.isspace() for ch in voice_id):
+        raise ValueError("A valid ElevenLabs voice_id is required.")
+    if model_id not in {"eleven_multilingual_v2", "eleven_flash_v2_5", "eleven_v3", "eleven_v4"}:
+        raise ValueError("Unsupported ElevenLabs text-to-speech model.")
+    if output_format != "mp3_44100_128":
+        raise ValueError("Only mp3_44100_128 output is enabled.")
+    body: dict[str, Any] = {"text": text, "model_id": model_id}
+    if payload.get("language_code"):
+        language_code = str(payload["language_code"]).strip().lower()
+        if len(language_code) != 2 or not language_code.isalpha():
+            raise ValueError("language_code must be a two-letter ISO 639-1 code.")
+        body["language_code"] = language_code
+    return voice_id, body, output_format
+
+
 def build_music_request(capability: Capability, payload: Mapping[str, Any]) -> dict[str, Any]:
     model_id = str(payload.get("model_id") or "music_v2_5")
     if model_id not in {"music_v2", "music_v2_5"}:
@@ -117,24 +139,9 @@ class ElevenLabsMusicAdapter:
         if not owner_id:
             raise ValueError("Authenticated owner context is required for media persistence.")
         if capability == Capability.SPEECH:
-            text = str(payload.get("text") or "").strip()
-            voice_id = str(payload.get("voice_id") or "").strip()
-            model_id = str(payload.get("model_id") or "eleven_multilingual_v2").strip()
-            if not text or len(text) > 5000:
-                raise ValueError("Speech text must contain 1–5000 characters.")
-            if not voice_id or len(voice_id) > 128 or any(ch.isspace() for ch in voice_id):
-                raise ValueError("A valid ElevenLabs voice_id is required.")
-            if model_id not in {"eleven_multilingual_v2", "eleven_flash_v2_5", "eleven_v3", "eleven_v4"}:
-                raise ValueError("Unsupported ElevenLabs text-to-speech model.")
-            output_format = str(payload.get("output_format") or "mp3_44100_128")
-            if output_format != "mp3_44100_128":
-                raise ValueError("Only mp3_44100_128 output is enabled.")
-            request_body = {"text": text, "model_id": model_id}
-            if payload.get("language_code"):
-                language_code = str(payload["language_code"]).strip().lower()
-                if len(language_code) != 2 or not language_code.isalpha():
-                    raise ValueError("language_code must be a two-letter ISO 639-1 code.")
-                request_body["language_code"] = language_code
+            voice_id, request_body, output_format = build_speech_request(payload)
+            text = request_body["text"]
+            model_id = request_body["model_id"]
             storage = S3MediaStorage()
             storage.assert_ready()
             digest = hashlib.sha256()
