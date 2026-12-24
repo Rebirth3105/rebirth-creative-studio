@@ -279,9 +279,9 @@ function exportTranscript(kind){
     if(current.length)groups.push(current);
     const lines=groups.map((group,i)=>{
         const start=group[0].start,end=group[group.length-1].end,text=group.map(w=>w.text).join(' ');
-        return kind==='srt'?(i+1)+'\n'+transcriptTime(start)+' --> '+transcriptTime(end)+'\n'+text:'WEBVTT\n\n'+transcriptTime(start).replace(',', '.')+' --> '+transcriptTime(end).replace(',', '.')+'\n'+text;
+        return kind==='srt'?(i+1)+'\n'+transcriptTime(start)+' --> '+transcriptTime(end)+'\n'+text:(i+1)+'\n'+transcriptTime(start).replace(',', '.')+' --> '+transcriptTime(end).replace(',', '.')+'\n'+text;
     });
-    downloadTranscriptFile(kind==='srt'?lines.join('\n\n')+'\n':lines.join('\n\n')+'\n','rebirth-transcript.'+kind,kind==='srt'?'application/x-subrip':'text/vtt');
+    downloadTranscriptFile(kind==='srt'?lines.join('\n\n')+'\n':'WEBVTT\n\n'+lines.join('\n\n')+'\n','rebirth-transcript.'+kind,kind==='srt'?'application/x-subrip':'text/vtt');
 }
 $('runTranscription').onclick=async()=>{
     const file=$('transcriptionAudio').files[0],status=$('transcriptionStatus'),button=$('runTranscription');
