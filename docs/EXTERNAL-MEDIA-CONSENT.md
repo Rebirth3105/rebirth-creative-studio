@@ -7,6 +7,7 @@ The Video Editor includes a conventional, browser-local audio visualizer. It use
 - Output: browser-supported WebM video with an Opus audio track.
 - The visualizer does not call an AI provider and does not transfer audio to an external service.
 - The resulting WebM is added to the Video Editor's clip list and can be downloaded.
+- The entry point is available from the Dashboard, Audio Editor, and Video Editor. A saved project audio asset can be reopened from private cloud storage into the local visualizer.
 - When signed in with a cloud project and private S3 storage configured, the user can separately upload the finished visualizer video to their private project storage.
 - This is a visualizer, not generated footage, text-to-video, lip-sync, or beat-accurate scene editing.
 - Browser support for canvas capture and MediaRecorder varies. Unsupported browsers receive an explicit error instead of a fake export.
