@@ -167,7 +167,7 @@ async def _submit_with_consent_lock(
         if owner is None or asset is None or (expected_kind and asset.kind != expected_kind):
             raise ExternalMediaConsentError(f"The {media_label} source is not owned by this account and project or has an invalid media type.")
         try:
-            require_external_media_consent(
+            consent = require_external_media_consent(
                 session, owner, asset, job.provider, purpose, lock=True,
             )
         except HTTPException as exc:
@@ -177,10 +177,10 @@ async def _submit_with_consent_lock(
             if is_image:
                 if asset.mime_type not in {"image/jpeg", "image/png"} or asset.size_bytes > 16 * 1024 * 1024:
                     raise ExternalMediaConsentError("Runway image-to-video requires a verified JPEG or PNG no larger than 16 MiB.")
-                # The object remains private. A short-lived signed URL is shared
-                # with Runway only after exact asset/provider/purpose consent.
+                # The object remains private. Its expiring HMAC URL is bound to
+                # this exact consent record; revocation blocks later HEAD/GETs.
                 provider_payload["_source_image_url"] = create_provider_source_url(
-                    asset.id, expires_seconds=900,
+                    asset.id, consent.id, expires_seconds=900,
                 )
             submitted = await adapter.submit(capability, provider_payload)
             job.provider_job_id = submitted.provider_job_id
