@@ -9,11 +9,11 @@
 - Optional video export uploads clips to the web process and uses FFmpeg synchronously.
 - Lyrics generation is a deterministic local English template, not an AI model.
 - Microphone capture uses the browser MediaRecorder API and records the user's actual microphone.
-- There is no application authentication, user authorization, configured object-storage bucket, or configured Redis service. PostgreSQL ORM models/migration, private S3 presigned-storage service, Redis/RQ queue/worker code, and a real ElevenLabs Music adapter now exist. No database, bucket, or Redis service is provisioned, no API credentials are configured, and no authenticated endpoint creates jobs or uploads.
+- There is no application authentication, user authorization, configured object-storage bucket, or configured Redis service. PostgreSQL ORM models/migration, private S3 presigned-storage service, Redis/RQ queue/worker code, real ElevenLabs Music and Runway PixVerse V7 adapters now exist. No database, bucket, or Redis service is provisioned, no API credentials are configured, and no authenticated endpoint creates jobs or uploads.
 
 ## Provider integration boundary
 
-`providers.py` defines typed capability, job, health, and adapter contracts. `ProviderRegistry` reports only safe configuration metadata. A provider is never reported as available solely because an environment variable or API key exists. The built-in ElevenLabs Music adapter supports instrumental generation and complete lyric-led songs with singing direction. It performs a live API health check before worker execution and stores the resulting audio in private S3-compatible storage. The API returns a complete audio mix, not isolated lead-vocal stems. Isolated singing-vocal generation remains unavailable.
+`providers.py` defines typed capability, job, health, and adapter contracts. `ProviderRegistry` reports only safe configuration metadata. A provider is never reported as available solely because an environment variable or API key exists. The built-in ElevenLabs Music adapter supports instrumental generation and complete lyric-led songs with singing direction. The Runway adapter supports asynchronous PixVerse V7 text-to-video tasks. Both perform live API health checks and store completed media in private S3-compatible storage. The ElevenLabs API returns a complete audio mix, not isolated lead-vocal stems. Isolated singing-vocal generation and image-to-video remain unavailable.
 
 Speech synthesis, singing vocals, instrumental generation, full-song generation, and video generation are separate capabilities. Speech synthesis must never be used as a substitute for singing. No provider credentials or storage services are configured in the current environment; real-provider acceptance remains blocked.
 
@@ -32,7 +32,8 @@ Speech synthesis, singing vocals, instrumental generation, full-song generation,
 | MP3 export / mastering | NOT IMPLEMENTED | No encoder/mastering chain |
 | Video import and preview | PARTIAL | Browser-local clips and simple ordering |
 | FFmpeg MP4 concatenation | PARTIAL | Synchronous request; requires server FFmpeg |
-| Text-to-video / image-to-video | NOT IMPLEMENTED | No video provider |
+| Text-to-video | PARTIAL | Runway PixVerse V7 asynchronous adapter implemented; requires API credits, cost approval, private S3 and real output test |
+| Image-to-video | NOT IMPLEMENTED | No image-to-video adapter or authorized image input flow |
 | Audio-to-video / lip sync | NOT IMPLEMENTED | No provider, consent workflow, or synchronization pipeline |
 | Durable queue/worker | PARTIAL | Redis/RQ worker supports provider health checks, durable task IDs, cancellation polling and terminal states; no Redis provisioned |
 | Private S3 storage service | PARTIAL | Presigned upload/download and key validation implemented; no bucket provisioned or authenticated endpoint |
