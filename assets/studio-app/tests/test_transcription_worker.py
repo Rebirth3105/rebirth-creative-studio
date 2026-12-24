@@ -39,7 +39,7 @@ class TranscriptionWorkerTests(unittest.TestCase):
             self.task = TranscriptionJob(
                 owner_id=self.user.id, project_id=self.project.id, asset_id=self.asset.id,
                 operation="transcribe", state="QUEUED", idempotency_key="worker-test-1",
-                progress=0, result_json={},
+                progress=0, result_json={"estimated_cost_usd": "0.10", "duration_seconds": 2.0},
             )
             db.add(self.task)
             db.commit()
