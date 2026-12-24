@@ -1,0 +1,54 @@
+"""Redis/RQ queue primitives. Call only after a durable ProviderJob row is committed."""
+from __future__ import annotations
+
+import os
+import uuid
+from typing import Any
+
+
+QUEUE_NAME = "rebirth-provider-jobs"
+JOB_TIMEOUT_SECONDS = 2 * 60 * 60
+
+
+def require_redis_url(redis_url: str | None = None) -> str:
+    value = (redis_url or os.getenv("REDIS_URL", "")).strip()
+    if not value:
+        raise RuntimeError("REDIS_URL is not configured; background generation is unavailable.")
+    if not value.startswith(("redis://", "rediss://")):
+        raise ValueError("REDIS_URL must use redis:// or rediss://.")
+    return value
+
+
+def make_queue_job_id(job_id: str) -> str:
+    try:
+        normalized = str(uuid.UUID(str(job_id)))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError("Provider job ID must be a UUID.") from exc
+    return f"rebirth-provider-{normalized}"
+
+
+def get_queue(redis_url: str | None = None) -> Any:
+    from redis import Redis
+    from rq import Queue
+
+    connection = Redis.from_url(
+        require_redis_url(redis_url),
+        socket_connect_timeout=5,
+        socket_timeout=10,
+        health_check_interval=30,
+    )
+    return Queue(QUEUE_NAME, connection=connection, default_timeout=JOB_TIMEOUT_SECONDS)
+
+
+def enqueue_provider_job(job_id: str, redis_url: str | None = None) -> str:
+    queue = get_queue(redis_url)
+    rq_id = make_queue_job_id(job_id)
+    queue.enqueue(
+        "worker.process_provider_job",
+        str(uuid.UUID(str(job_id))),
+        job_id=rq_id,
+        job_timeout=JOB_TIMEOUT_SECONDS,
+        result_ttl=24 * 60 * 60,
+        failure_ttl=7 * 24 * 60 * 60,
+    )
+    return rq_id
