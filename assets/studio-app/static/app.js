@@ -1171,7 +1171,8 @@ async function uploadImportedAudioToCloud(){
         for(let index=0;index<audioItems.length;index++){
             const file=audioItems[index].file;
             const extension=String(file.name||'').toLowerCase().split('.').pop();
-            const mime=file.type||({mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',mp4:'audio/mp4',webm:'audio/webm'}[extension]||'');
+            const rawMime=file.type||({mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',mp4:'audio/mp4',webm:'audio/webm'}[extension]||'');
+            const mime=({'audio/mp3':'audio/mpeg','audio/wave':'audio/wav','audio/x-m4a':'audio/mp4'}[rawMime]||rawMime);
             if(!['audio/mpeg','audio/wav','audio/x-wav','audio/mp4','audio/webm'].includes(mime)){
                 throw Error('Unsupported audio format for '+file.name+'. Use MP3, WAV, M4A or WebM.');
             }
