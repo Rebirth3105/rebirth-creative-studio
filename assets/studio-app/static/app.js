@@ -248,6 +248,18 @@ function renderTakes(){
 /* SPEECH-TO-TEXT AND WORD-LEVEL ALIGNMENT */
 let activeTranscript=null;
 function transcriptCsrf(){return csrfValue();}
+async function waitForTranscriptionJob(jobId,status){
+    const started=Date.now();let delay=1200;
+    while(Date.now()-started<20*60*1000){
+        const job=await studioApi('/api/transcriptions/jobs/'+encodeURIComponent(jobId));
+        if(job.state==='COMPLETED')return job;
+        if(job.state==='FAILED'||job.state==='CANCELLED')throw Error(job.error_message||'Background speech processing failed.');
+        status.textContent=(job.operation==='align'?'Aligning words':'Transcribing audio')+'… '+Math.round(job.progress||0)+'%';
+        await new Promise(resolve=>setTimeout(resolve,delay));delay=Math.min(5000,Math.round(delay*1.35));
+    }
+    throw Error('Processing is still running. Reopen the project and check the transcription job status before submitting another request.');
+}
+
 function downloadTranscriptFile(content,name,type){
     const blob=new Blob([content],{type});const url=URL.createObjectURL(blob);
     const a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url);
@@ -283,23 +295,29 @@ function exportTranscript(kind){
     });
     downloadTranscriptFile(kind==='srt'?lines.join('\n\n')+'\n':'WEBVTT\n\n'+lines.join('\n\n')+'\n','rebirth-transcript.'+kind,kind==='srt'?'application/x-subrip':'text/vtt');
 }
+let transcriptionRequestKey=null;
 $('runTranscription').onclick=async()=>{
     const file=$('transcriptionAudio').files[0],status=$('transcriptionStatus'),button=$('runTranscription');
     if(!file){status.textContent='Choose an audio file first.';return;}
     if(!$('transcriptionRights').checked||!$('transcriptionProviderConsent').checked){status.textContent='Both rights confirmation and explicit ElevenLabs authorization are required.';return;}
     try{
         if(!await saveCloudProject()||!project.cloudId)throw Error('Sign in and save this project to private cloud storage first.');
-        button.disabled=true;status.textContent='Uploading audio and requesting real speech transcription…';
-        const form=new FormData();form.append('project_id',project.cloudId);form.append('provider_processing_authorized','true');form.append('rights_confirmed','true');form.append('file',file,file.name);
+        button.disabled=true;status.textContent='Uploading audio to private storage and queuing transcription…';
+        transcriptionRequestKey=transcriptionRequestKey||((globalThis.crypto&&crypto.randomUUID)?crypto.randomUUID():'transcription-'+Date.now()+'-'+Math.random().toString(36).slice(2));
+        const form=new FormData();form.append('project_id',project.cloudId);form.append('provider_processing_authorized','true');form.append('rights_confirmed','true');form.append('idempotency_key',transcriptionRequestKey);form.append('file',file,file.name);
         const response=await fetch('/api/transcriptions',{method:'POST',headers:{'X-CSRF-Token':await transcriptCsrf()},body:form,credentials:'same-origin'});
-        const data=await response.json().catch(()=>({}));
-        if(!response.ok)throw Error(data.detail||'Transcription failed ('+response.status+').');
+        const task=await response.json().catch(()=>({}));
+        if(!response.ok)throw Error(task.detail||'Could not queue transcription ('+response.status+').');
+        transcriptionRequestKey=null;
+        status.textContent='Audio securely stored. Background transcription queued…';
+        const completed=await waitForTranscriptionJob(task.job_id,status);
+        const data=await studioApi('/api/transcriptions/'+encodeURIComponent(completed.transcript_id));
         activeTranscript=data;$('transcriptEditor').value=data.text;
         $('saveTranscript').disabled=false;$('alignTranscript').disabled=false;
         $('downloadTranscriptVtt').disabled=!(data.words||[]).length;$('downloadTranscriptSrt').disabled=!(data.words||[]).length;
         renderTranscriptWords(data.words||[]);
         status.textContent='Transcription completed and saved. '+(data.words||[]).length+' word timing records received. Language: '+(data.language_code||'not detected')+'.';
-    }catch(error){status.textContent='Transcription failed: '+error.message;}
+    }catch(error){status.textContent='Transcription status: '+error.message;}
     finally{button.disabled=false;}
 };
 $('saveTranscript').onclick=async()=>{
@@ -315,12 +333,14 @@ $('alignTranscript').onclick=async()=>{
     if(!activeTranscript)return;
     const button=$('alignTranscript');button.disabled=true;
     try{
-        $('transcriptionStatus').textContent='Sending source audio and edited transcript for real forced alignment…';
-        const data=await studioApi('/api/transcriptions/'+encodeURIComponent(activeTranscript.id)+'/align',{method:'POST'});
+        $('transcriptionStatus').textContent='Queuing word-level forced alignment…';
+        const task=await studioApi('/api/transcriptions/'+encodeURIComponent(activeTranscript.id)+'/align',{method:'POST'});
+        const completed=await waitForTranscriptionJob(task.job_id,$('transcriptionStatus'));
+        const data=await studioApi('/api/transcriptions/'+encodeURIComponent(completed.transcript_id));
         activeTranscript=data;renderTranscriptWords(data.words||[]);
         $('downloadTranscriptVtt').disabled=!(data.words||[]).length;$('downloadTranscriptSrt').disabled=!(data.words||[]).length;
         $('transcriptionStatus').textContent='Forced alignment completed and saved. '+data.words.length+' timed words; alignment loss: '+(data.alignment_loss??'not supplied')+'.';
-    }catch(error){$('transcriptionStatus').textContent='Forced alignment failed: '+error.message;}
+    }catch(error){$('transcriptionStatus').textContent='Forced alignment status: '+error.message;}
     finally{button.disabled=false;}
 };
 $('downloadTranscriptVtt').onclick=()=>exportTranscript('vtt');
