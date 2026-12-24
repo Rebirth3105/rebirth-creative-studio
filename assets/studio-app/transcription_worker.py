@@ -145,7 +145,7 @@ def process_transcription_job(job_id: str) -> str:
         if operation == "transcribe":
             result = _provider_call_with_consent(
                 factory, task.owner_id, asset.id, "/speech-to-text",
-                {"model_id": "scribe_v2", "timestamps_granularity": "word"},
+                {"model_id": "scribe_v3", "timestamps_granularity": "word", "diarize": "true"},
                 audio, filename, asset.mime_type,
             )
             text_value = str(result.get("text") or "").strip()
@@ -157,7 +157,7 @@ def process_transcription_job(job_id: str) -> str:
                 project_id=task.project_id,
                 asset_id=asset.id,
                 provider="elevenlabs",
-                model="scribe_v2",
+                model="scribe_v3",
                 language_code=result.get("language_code"),
                 language_probability=result.get("language_probability"),
                 text=text_value,
@@ -171,7 +171,7 @@ def process_transcription_job(job_id: str) -> str:
                 db.add(transcript)
                 db.flush()
                 current.transcript_id = transcript.id
-                current.result_json = {"transcript_id": str(transcript.id)}
+                current.result_json = {**(current.result_json or {}), "transcript_id": str(transcript.id), "word_count": len(words)}
                 current.state = "COMPLETED"
                 current.progress = 100
                 current.completed_at = datetime.now(timezone.utc)
@@ -203,7 +203,7 @@ def process_transcription_job(job_id: str) -> str:
                 saved.alignment_loss = float(loss) if loss is not None else None
                 saved.aligned_at = now
                 saved.updated_at = now
-                current.result_json = {"transcript_id": str(saved.id), "word_count": len(words)}
+                current.result_json = {**(current.result_json or {}), "transcript_id": str(saved.id), "word_count": len(words)}
                 current.state = "COMPLETED"
                 current.progress = 100
                 current.completed_at = now
