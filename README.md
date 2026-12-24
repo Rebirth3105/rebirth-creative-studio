@@ -26,3 +26,14 @@ Keep the browser tab open while recording. Use headphones to avoid feedback. For
 
 ## Deploying for phone/computer access
 Deploy the FastAPI app behind HTTPS on a server you control. Configure storage limits, authentication, upload validation, retention/deletion policy, rate limits, and a background job queue before exposing it publicly. Do not expose model/API secrets in browser JavaScript.
+
+## Provider architecture foundation
+
+The FastAPI backend exposes `GET /api/capabilities` with safe capability status. Provider contracts and job-state types are in `assets/studio-app/providers.py`. At this stage, no real AI provider adapters are installed; a selected provider or API key is not proof of availability. See [ARCHITECTURE.md](ARCHITECTURE.md), [provider research](docs/PROVIDER-RESEARCH.md), and [server-side environment placeholders](assets/studio-app/.env.example).
+
+Run the unit tests from `assets/studio-app/` with:
+```bash
+python -m unittest discover -s tests -v
+```
+
+The current app still has no authentication, PostgreSQL, durable object storage, or background worker. Do not expose the service publicly as a multi-user cloud project store until those controls are implemented.
