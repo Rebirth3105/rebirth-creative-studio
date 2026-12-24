@@ -9,7 +9,7 @@
 - Optional video export uploads clips to the web process and uses FFmpeg synchronously.
 - Lyrics generation is a deterministic local English template, not an AI model.
 - Microphone capture uses the browser MediaRecorder API and records the user's actual microphone.
-- There is no application authentication, user authorization, durable object storage, background worker, Redis queue, or configured AI provider. A PostgreSQL ORM schema and Alembic migration now exist, but no database is provisioned or connected.
+- There is no application authentication, user authorization, configured object-storage bucket, background worker, Redis queue, or configured AI provider. PostgreSQL ORM models/migration and a private S3-compatible presigned-storage service now exist, but no database or bucket is provisioned and no media endpoint uses them yet.
 
 ## Provider integration boundary
 
@@ -34,6 +34,7 @@ Singing vocals, speech synthesis, instrumental generation, full-song generation,
 | FFmpeg MP4 concatenation | PARTIAL | Synchronous request; requires server FFmpeg |
 | Text-to-video / image-to-video | NOT IMPLEMENTED | No video provider |
 | Audio-to-video / lip sync | NOT IMPLEMENTED | No provider, consent workflow, or synchronization pipeline |
+| Private S3 storage service | PARTIAL | Presigned upload/download and key validation implemented; no bucket provisioned or authenticated endpoint |
 | Relational schema | PARTIAL | SQLAlchemy models and Alembic migration committed; no live DB provisioned or API integration |
 | Persistent projects/media | NOT IMPLEMENTED | localStorage and ephemeral browser/server files only |
 | Accounts and asset isolation | NOT IMPLEMENTED | No authentication or ownership model |
@@ -47,6 +48,10 @@ See `assets/studio-app/.env.example` for placeholders. Secrets belong only in se
 ## Deployment constraints
 
 The current Dockerfile provides one web process and FFmpeg. It does not provision PostgreSQL, Redis, object storage, GPU inference, or a worker service. Render's local filesystem must not be treated as durable project storage. Database, bucket, queue, worker, and provider resources require separate provisioning and explicit cost approval.
+
+## Object storage status
+
+`storage.py` provides S3-compatible private upload POSTs, short-lived download URLs, metadata inspection, and deletion. Object keys are generated under owner/project UUID prefixes; content type, media kind, and a 500 MiB maximum are validated before signing; uploads require server-side AES256 encryption. The module is not exposed through HTTP routes until authentication and owner checks exist. Provision a private bucket, enforce a deny-public-access bucket policy, lifecycle/retention rules, and least-privilege credentials before enabling it.
 
 ## Database schema status
 
