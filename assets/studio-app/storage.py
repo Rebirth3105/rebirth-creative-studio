@@ -18,19 +18,19 @@ MAX_MEDIA_BYTES = 500 * 1024 * 1024
 ALLOWED_MEDIA_TYPES = {
     "audio/mpeg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/webm",
     "video/mp4", "video/quicktime", "video/webm", "image/jpeg",
-    "image/png", "image/webp", "text/vtt", "application/zip",
+    "image/png", "image/webp", "text/vtt", "application/zip", "application/json",
 }
 EXTENSIONS = {
     "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav",
     "audio/mp4": "m4a", "audio/webm": "webm", "video/mp4": "mp4",
     "video/quicktime": "mov", "video/webm": "webm", "image/jpeg": "jpg",
     "image/png": "png", "image/webp": "webp", "text/vtt": "vtt",
-    "application/zip": "zip",
+    "application/zip": "zip", "application/json": "json",
 }
 ALLOWED_KINDS = {
     "source_audio", "recording", "instrumental", "vocal", "stem", "speech_audio",
     "mix", "source_video", "generated_video", "render", "thumbnail",
-    "subtitle", "waveform", "project_manifest",
+    "subtitle", "waveform", "project_manifest", "transcript",
 }
 
 
@@ -175,6 +175,26 @@ class S3MediaStorage:
             "sha256": sha256,
         }
 
+    def get_object_bytes(self, key: str, max_bytes: int = MAX_MEDIA_BYTES) -> bytes:
+        """Read a bounded object from private storage after key validation."""
+        self._validate_key(key)
+        response = self.client.get_object(Bucket=self.config.bucket, Key=key)
+        body = response["Body"]
+        try:
+            chunks = []
+            total = 0
+            while True:
+                chunk = body.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError("Private media object exceeds the processing size limit.")
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            body.close()
+
     def verify_uploaded_object(self, key: str, expected_size: int, expected_type: str) -> dict[str, Any]:
         self._validate_key(key)
         head = self.head(key)
@@ -214,6 +234,7 @@ class S3MediaStorage:
             "image/webp": lambda b: b.startswith(b"RIFF") and b[8:12] == b"WEBP",
             "text/vtt": lambda b: b.lstrip().startswith(b"WEBVTT"),
             "application/zip": lambda b: b.startswith(b"PK"),
+            "application/json": lambda b: b.lstrip().startswith((b"{", b"[")),
         }
         if not signatures[expected_type](prefix):
             raise ValueError("Uploaded content does not match the declared media type.")
