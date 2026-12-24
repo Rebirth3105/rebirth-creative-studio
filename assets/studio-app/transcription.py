@@ -408,6 +408,14 @@ async def align_transcript(transcript_id: str, request: Request,
     if existing is not None:
         if existing.transcript_id != row.id or existing.operation != "align":
             raise HTTPException(409, "This idempotency key is already bound to another task.")
+        if existing.state == "FAILED" and existing.error_code == "queue_unavailable":
+            existing.state = "QUEUED"
+            existing.error_code = None
+            existing.error_message = None
+            existing.completed_at = None
+            db.commit()
+            db.refresh(existing)
+            return _enqueue_task(existing, db)
         return _serialize_task(existing)
     task = TranscriptionJob(
         owner_id=user.id, project_id=row.project_id, asset_id=asset.id,
