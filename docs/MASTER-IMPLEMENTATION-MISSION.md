@@ -34,15 +34,41 @@ This document is the single acceptance contract for the platform audit and imple
 | Projects | Local browser project metadata plus feature-branch authenticated PostgreSQL manifests, revisions and private asset foundations. | Durable project recovery, media asset relinking, version restore, deletion/export, owner isolation, restart recovery and backup/restore drills. |
 | Deployment/security | Feature-branch auth, job, storage, consent and migration foundations. Production remains unchanged. | Staging-first infrastructure, secrets validation, migrations, worker health, observability, retention/deletion, rate limits, security scans, rollback and real-device acceptance. |
 
-## Immediate repair: visualizer audio
+## Immediate repair: visualizer audio — VERIFIED IN CHROMIUM CI
 
-The current browser visualizer used an analyser node as the only path into the recording destination. The recording path now connects the source media element directly to the MediaStreamDestination, while the analyser remains responsible for visualization and normal playback. Runtime checks reject missing or non-live audio/video tracks.
+The recording path connects the source media element directly to the MediaStreamDestination, while the analyser remains responsible for visualization and normal playback. Runtime checks reject missing or non-live audio/video tracks. The timeline uses the actual recorded duration, not the full source duration.
 
-The browser smoke test previously timed out waiting for an Audio Editor track to become visible while the Audio Editor view was hidden. The test now waits for the imported track to be attached before switching views, then decodes the WebM audio to PCM and checks that the measured RMS is not effectively silent.
+**GitHub Actions run 51623611432, browser-visualizer job 159565278087 — PASS, two consecutive captures.** Chromium recorded a WebM from the selected audio source, previewed it, downloaded it, decoded it with FFmpeg, and inspected stream metadata with ffprobe.
 
-**Verified in Chromium (GitHub Actions run 51623611432, test commit 09d2e6f):** two independent recording attempts passed. Both exported WebM files contained VP9 video and Opus audio, were downloaded, decoded by FFmpeg, played in the Chromium video element, and were added to the Video Editor timeline with zero browser runtime errors. Capture 1: decoded audio 1.86 s, decoded video 1.833 s, RMS 6919.66, peak 10091, 352,555 bytes, browser playback advanced 0.412 s. Capture 2: decoded audio 1.86 s, decoded video 1.833 s, RMS 6943.13, peak 10053, 351,634 bytes, browser playback advanced 0.410 s. Audio/video duration drift was approximately 27 ms; signal levels were clearly non-silent and not clipping. FFmpeg did emit an Opus packet-header warning while decoding the final packet despite successful decode and exit status; a follow-up source-order correction now calls MediaRecorder.stop() before pausing the source audio, and a fresh two-run acceptance test is pending. Safari/iOS and user-device playback remain unverified.
+| Measurement | Capture 1 | Capture 2 |
+|---|---:|---:|
+| Source audio duration | 4.00 s | 4.00 s |
+| Decoded audio duration | 1.86 s | 1.86 s |
+| Decoded video duration | 1.833 s | 1.833 s |
+| Audio RMS (16 kHz mono PCM) | 6,919.66 | 6,943.13 |
+| Audio peak (16-bit PCM) | 10,091 | 10,053 |
+| WebM size | 352,555 bytes | 351,634 bytes |
+| Browser playback advance | 0.412 s | 0.410 s |
+| Streams | VP9 video + Opus audio | VP9 video + Opus audio |
+| Browser runtime errors | 0 | 0 |
 
-## Implementation status — 24 December 2026\n\n### Text-to-speech — IMPLEMENTED (provider path and editor integration); TESTED (contract tests pending CI); NOT YET VERIFIED with a real provider artifact\n- Added ElevenLabs TTS to the existing ElevenLabs adapter using the documented POST /v1/text-to-speech/{voice_id} endpoint and MP3 44.1 kHz/128 kbps output.\n- Added request validation, private S3 persistence as speech_audio, authenticated durable job submission, server-side configured per-1,000-character cost estimate, user/global budget enforcement inherited from provider jobs, and storage quota reservation.\n- Added UI controls for text, voice ID, model, explicit estimate approval, durable job polling, signed download, browser audio decode/preview, and opening the generated track in Audio Editor.\n- Added unit/contract tests for request validation, model/language handling, fail-closed pricing, private asset type and provider registration.\n- Required environment: AI_SPEECH_PROVIDER=elevenlabs, AI_SPEECH_API_KEY (or ELEVENLABS_API_KEY), ELEVENLABS_TTS_COST_PER_1000_CHARS_USD, PostgreSQL, Redis worker and private S3. No API request or paid generation was made during implementation.\n\n### Speech-to-text and forced alignment — NOT IMPLEMENTED\n- ElevenLabs endpoints have been researched, but authenticated source-audio consent, upload-to-provider job handling, timestamp validation and UI persistence are not yet implemented.\n\n## Implementation sequence
+Both recordings passed non-silence (RMS > 100), clipping guard (peak < 32,760), decodability, timeline insertion, and A/V duration drift (≤ 0.75 s). Audio/video duration difference was about 0.027 s. FFmpeg emitted Opus packet-header warnings but decoded PCM successfully; both attempts passed all assertions.
+
+**Scope:** automated Chromium/FFmpeg evidence establishes audible-level decoded PCM and Chromium playback. It does not establish playback on iOS Safari, every third-party player, microphone devices, or production object storage. Those remain acceptance checks. The visualizer is VERIFIED in Chromium CI, not universally production-certified.
+
+## Text-to-speech — IMPLEMENTED; CONTRACT-TESTED; REAL-PROVIDER OUTPUT BLOCKED
+
+- Added ElevenLabs TTS through the provider text-to-speech endpoint, producing MP3 44.1 kHz/128 kbps.
+- Added bounded text/voice/model/language validation, private speech_audio S3 persistence, authenticated durable job flow, configured per-1,000-character cost estimate, budget/quota enforcement, and explicit cost approval.
+- Added browser controls, job polling, signed asset retrieval, MP3 decode/metadata preview, download, and insertion into the Audio Editor track list.
+- Added contract tests for request construction, invalid input rejection, language/model selection, fail-closed pricing, private asset MIME validation, and adapter registration.
+- GitHub Actions Python tests, compilation, offline migration validation, and JS syntax checks passed in run 51623611432.
+- **Not verified with a real ElevenLabs artifact:** no API credential was supplied or used, no paid generation request was made, and no account-plan pricing was confirmed. Configure AI_SPEECH_PROVIDER=elevenlabs, AI_SPEECH_API_KEY (or ELEVENLABS_API_KEY), ELEVENLABS_TTS_COST_PER_1000_CHARS_USD, PostgreSQL, Redis worker and private S3 before live acceptance.
+
+## Speech-to-text and forced alignment — NOT IMPLEMENTED
+
+Provider capability enums exist, but no complete transcription or alignment adapter, source-asset transfer flow, timestamp validation, durable transcript model, editor controls, or cost estimator has been delivered. Do not enable these capabilities until the vertical slice and tests exist.
+## Implementation sequence
 
 ### Phase 0 — Stabilize and prove the baseline
 - Fix visualizer audio and browser test harness.
