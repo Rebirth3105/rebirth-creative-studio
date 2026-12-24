@@ -17,6 +17,7 @@ from assets import (
 )
 from auth_routes import _memory_hits, _memory_lock, get_auth_db, router as auth_router
 from models import Asset, Base, Project, User
+from jobs import JobEstimateRequest, _estimate
 
 
 class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
@@ -153,6 +154,19 @@ class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPException) as after_revoke:
                 require_external_media_consent(db, owner, asset, "runway", CONSENT_PURPOSE)
             self.assertEqual(after_revoke.exception.status_code, 403)
+
+    async def test_audio_to_video_job_estimate_is_blocked_without_exact_consent(self):
+        body = JobEstimateRequest(
+            project_id=str(self.project_id),
+            provider="runway",
+            capability="audio_to_video",
+            payload={"source_asset_id": str(self.asset_id), "prompt": "cinematic scenes"},
+        )
+        with self.factory() as db:
+            owner = db.query(User).filter_by(id=self.user.id).one()
+            with self.assertRaises(HTTPException) as blocked:
+                await _estimate(body, owner, db)
+            self.assertEqual(blocked.exception.status_code, 403)
 
     async def test_consent_requires_both_explicit_authorization_and_rights(self):
         policy = _consent_disclosure("runway")
