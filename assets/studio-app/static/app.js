@@ -23,7 +23,7 @@ function setStatus(id,msg){
 function persist(){
     if(!project.cloudManifestOnly){
         project.tracks=[
-            ...audioItems.map(x=>({name:x.name,type:'audio',duration:x.duration||0,startOffset:x.startOffset||0,gain:x.gain??1,pan:x.pan||0,muted:!!x.muted,solo:!!x.solo})),
+            ...audioItems.map(x=>({name:x.name,type:'audio',duration:x.duration||0,sourceDuration:x.sourceDuration||x.duration||0,trimStart:x.trimStart||0,trimEnd:x.trimEnd??(x.sourceDuration||x.duration||0),fadeIn:x.fadeIn||0,fadeOut:x.fadeOut||0,startOffset:x.startOffset||0,gain:x.gain??1,pan:x.pan||0,muted:!!x.muted,solo:!!x.solo})),
             ...videoItems.map(x=>({name:x.name,type:'video',duration:x.duration||0}))
         ];
     }
@@ -422,7 +422,7 @@ $('audioFiles').onchange=async e=>{
         }catch{}
 
         project.cloudManifestOnly=false;
-        audioItems.push({name:file.name,url,file,duration});
+        audioItems.push({name:file.name,url,file,duration,sourceDuration:duration,trimStart:0,trimEnd:duration,fadeIn:0,fadeOut:0});
     }
 
     renderTracks();
@@ -437,8 +437,9 @@ function ensureProjectAudioNodes(item){
     if(!item.sourceNode){
         item.sourceNode=projectAudioContext.createMediaElementSource(item.player);
         item.gainNode=projectAudioContext.createGain();
+        item.envelopeNode=projectAudioContext.createGain();
         item.panNode=projectAudioContext.createStereoPanner();
-        item.sourceNode.connect(item.gainNode);item.gainNode.connect(item.panNode);item.panNode.connect(projectAudioContext.destination);
+        item.sourceNode.connect(item.gainNode);item.gainNode.connect(item.envelopeNode);item.envelopeNode.connect(item.panNode);item.panNode.connect(projectAudioContext.destination);
     }
     applyProjectTrackMix(item);
 }
@@ -448,7 +449,17 @@ function applyProjectTrackMix(item){
     item.gainNode.gain.value=(item.muted||(hasSolo&&!item.solo))?0:Number(item.gain??1);
     item.panNode.pan.value=Math.max(-1,Math.min(1,Number(item.pan)||0));
 }
-function projectDuration(){return Math.max(0,...audioItems.map(x=>(Number(x.startOffset)||0)+(Number(x.duration)||0)));}
+function projectDuration(){return Math.max(0,...audioItems.map(x=>(Number(x.startOffset)||0)+(Number(x.duration)||Math.max(0,(Number(x.trimEnd??x.sourceDuration??0)||0)-(Number(x.trimStart)||0)))));}
+function applyProjectTrackEnvelope(item,projectTime){
+    if(!item.envelopeNode)return;
+    const local=projectTime-(Number(item.startOffset)||0),duration=Number(item.duration)||0;
+    let level=1;
+    const fadeIn=Math.min(duration,Math.max(0,Number(item.fadeIn)||0));
+    const fadeOut=Math.min(duration,Math.max(0,Number(item.fadeOut)||0));
+    if(fadeIn>0&&local<fadeIn)level=Math.min(level,Math.max(0,local/fadeIn));
+    if(fadeOut>0&&local>duration-fadeOut)level=Math.min(level,Math.max(0,(duration-local)/fadeOut));
+    item.envelopeNode.gain.value=Math.max(0,Math.min(1,level));
+}
 function updateProjectClock(){
     if(!projectPlayback.playing||!projectAudioContext)return;
     const time=Math.max(0,projectAudioContext.currentTime-projectPlayback.startedAt);
@@ -457,9 +468,10 @@ function updateProjectClock(){
     const output=$('timelineTime');if(output)output.textContent=fmt(time)+' / '+fmt(projectDuration());
     updateActiveTranscriptWord(time);
     audioItems.forEach(item=>{
-        const start=Number(item.startOffset)||0,end=start+(Number(item.duration)||0);
+        const start=Number(item.startOffset)||0,trimStart=Number(item.trimStart)||0,end=start+(Number(item.duration)||0);
+        applyProjectTrackEnvelope(item,time);
         if(time>=start&&time<end&&item.player.paused){
-            item.player.currentTime=Math.max(0,time-start);
+            item.player.currentTime=Math.min(Number(item.trimEnd??item.sourceDuration??item.duration),trimStart+Math.max(0,time-start));
             item.player.play().catch(()=>{});
         }else if((time<start||time>=end)&&!item.player.paused)item.player.pause();
     });
@@ -477,7 +489,8 @@ async function startProjectPlayback(offset=0){
     for(const item of audioItems){
         const start=Number(item.startOffset)||0;
         if(projectPlayback.offset>=start&&projectPlayback.offset<start+(item.duration||0)){
-            item.player.currentTime=Math.max(0,projectPlayback.offset-start);
+            item.player.currentTime=Math.min(Number(item.trimEnd??item.sourceDuration??item.duration),Number(item.trimStart)||0+Math.max(0,projectPlayback.offset-start));
+            applyProjectTrackEnvelope(item,projectPlayback.offset);
             item.player.play().catch(()=>{});
         }else item.player.pause();
     }
@@ -498,7 +511,8 @@ function seekProjectTime(time){
     const output=$('timelineTime');if(output)output.textContent=fmt(next)+' / '+fmt(projectDuration());
     audioItems.forEach(item=>{
         ensureProjectAudioNodes(item);
-        item.player.currentTime=Math.max(0,next-(Number(item.startOffset)||0));
+        item.player.currentTime=Math.min(Number(item.trimEnd??item.sourceDuration??item.duration),Number(item.trimStart||0)+Math.max(0,next-(Number(item.startOffset)||0)));
+        applyProjectTrackEnvelope(item,next);
         if(next<(Number(item.startOffset)||0)||(next>=(Number(item.startOffset)||0)+(item.duration||0)))item.player.pause();
     });
     updateActiveTranscriptWord(next);
@@ -520,7 +534,7 @@ function renderTracks(){
     panel.append(heading,scrubber,ruler);
     el.append(panel);
     audioItems.forEach((x,i)=>{
-        x.startOffset=Number(x.startOffset)||0;x.gain=Number(x.gain??1);x.pan=Number(x.pan)||0;x.muted=!!x.muted;x.solo=!!x.solo;
+        x.sourceDuration=Number(x.sourceDuration)||Number(x.duration)||0;x.trimStart=Math.max(0,Number(x.trimStart)||0);x.trimEnd=Number(x.trimEnd??x.sourceDuration);if(!Number.isFinite(x.trimEnd)||x.trimEnd>x.sourceDuration)x.trimEnd=x.sourceDuration;if(x.trimEnd<=x.trimStart){x.trimStart=0;x.trimEnd=x.sourceDuration;}x.duration=Math.max(0,x.trimEnd-x.trimStart);x.fadeIn=Math.min(x.duration,Math.max(0,Number(x.fadeIn)||0));x.fadeOut=Math.min(x.duration,Math.max(0,Number(x.fadeOut)||0));x.startOffset=Number(x.startOffset)||0;x.gain=Number(x.gain??1);x.pan=Number(x.pan)||0;x.muted=!!x.muted;x.solo=!!x.solo;
         const row=document.createElement('div');row.className='track audio-timeline-track';
         const name=document.createElement('span');name.className='track-name';name.textContent=x.name;
         const offset=document.createElement('label');offset.className='track-offset';offset.textContent='Start';
@@ -541,8 +555,17 @@ function renderTracks(){
         gainLabel.append(gain,gainOut);panLabel.append(pan,panOut);mix.append(gainLabel,panLabel);
         const mute=document.createElement('button');mute.type='button';mute.textContent=x.muted?'Unmute':'Mute';mute.setAttribute('aria-pressed',String(x.muted));mute.onclick=()=>{x.muted=!x.muted;applyProjectTrackMix(x);renderTracks();persist();};
         const solo=document.createElement('button');solo.type='button';solo.textContent=x.solo?'Unsolo':'Solo';solo.setAttribute('aria-pressed',String(x.solo));solo.onclick=()=>{x.solo=!x.solo;audioItems.forEach(applyProjectTrackMix);renderTracks();persist();};
+        const edits=document.createElement('div');edits.className='track-edit-controls';
+        const trimStartLabel=document.createElement('label');trimStartLabel.textContent='In (s)';const trimStart=document.createElement('input');trimStart.type='number';trimStart.min='0';trimStart.max=String(x.sourceDuration);trimStart.step='.01';trimStart.value=x.trimStart.toFixed(2);trimStart.setAttribute('aria-label','Trim start for '+x.name);trimStartLabel.append(trimStart);
+        const trimEndLabel=document.createElement('label');trimEndLabel.textContent='Out (s)';const trimEnd=document.createElement('input');trimEnd.type='number';trimEnd.min='0';trimEnd.max=String(x.sourceDuration);trimEnd.step='.01';trimEnd.value=x.trimEnd.toFixed(2);trimEnd.setAttribute('aria-label','Trim end for '+x.name);trimEndLabel.append(trimEnd);
+        const fadeInLabel=document.createElement('label');fadeInLabel.textContent='Fade in';const fadeIn=document.createElement('input');fadeIn.type='number';fadeIn.min='0';fadeIn.max=String(x.duration);fadeIn.step='.05';fadeIn.value=x.fadeIn.toFixed(2);fadeIn.setAttribute('aria-label','Fade in for '+x.name);fadeInLabel.append(fadeIn);
+        const fadeOutLabel=document.createElement('label');fadeOutLabel.textContent='Fade out';const fadeOut=document.createElement('input');fadeOut.type='number';fadeOut.min='0';fadeOut.max=String(x.duration);fadeOut.step='.05';fadeOut.value=x.fadeOut.toFixed(2);fadeOut.setAttribute('aria-label','Fade out for '+x.name);fadeOutLabel.append(fadeOut);
+        const applyEdit=()=>{const a=Number(trimStart.value),b=Number(trimEnd.value);if(!Number.isFinite(a)||!Number.isFinite(b)||a<0||b>x.sourceDuration||b-a<.05){setStatus('audioStatus','Trim range must be at least 0.05 seconds and stay within the source clip.');renderTracks();return;}x.trimStart=a;x.trimEnd=b;x.duration=b-a;x.fadeIn=Math.min(x.duration,Math.max(0,Number(fadeIn.value)||0));x.fadeOut=Math.min(x.duration,Math.max(0,Number(fadeOut.value)||0));if(x.player)x.player.currentTime=x.trimStart;renderTracks();persist();setStatus('audioStatus','Non-destructive trim and fade settings saved. Original source audio is unchanged.');};
+        [trimStart,trimEnd,fadeIn,fadeOut].forEach(input=>input.onchange=applyEdit);
+        const split=document.createElement('button');split.type='button';split.textContent='Split at playhead';split.setAttribute('aria-label','Split '+x.name+' at playhead');split.onclick=()=>{const local=projectPlayback.offset-x.startOffset;if(local<.05||local>x.duration-.05){setStatus('audioStatus','Move the project playhead inside this clip before splitting.');return;}const sourceSplit=x.trimStart+local;const right={...x,name:x.name+' (split)',startOffset:projectPlayback.offset,trimStart:sourceSplit,trimEnd:x.trimEnd,duration:x.trimEnd-sourceSplit,fadeIn:0,fadeOut:x.fadeOut,player:null,sourceNode:null,gainNode:null,envelopeNode:null,panNode:null};x.trimEnd=sourceSplit;x.duration=local;x.fadeOut=0;audioItems.splice(i+1,0,right);renderTracks();persist();setStatus('audioStatus','Clip split non-destructively at '+projectPlayback.offset.toFixed(2)+' seconds.');};
         const remove=document.createElement('button');remove.type='button';remove.textContent='Remove';remove.onclick=()=>{if(x.player){x.player.pause();x.player.src='';}audioItems.splice(i,1);renderTracks();persist();};
-        row.append(name,offset,meta,lane,mix,mute,solo,remove);el.append(row);
+        edits.append(trimStartLabel,trimEndLabel,fadeInLabel,fadeOutLabel,split);
+        row.append(name,offset,meta,lane,mix,mute,solo,edits,remove);el.append(row);
     });
     persist();
 }
@@ -727,8 +750,17 @@ $('exportWav').onclick=async()=>{
             const gain=offline.createGain();gain.gain.value=Math.max(0,Math.min(1.5,Number(item.gain??1)));
             const pan=offline.createStereoPanner();pan.pan.value=Math.max(-1,Math.min(1,Number(item.pan)||0));
             source.connect(gain);gain.connect(pan);pan.connect(offline.destination);
-            const clipDuration=Math.min(buffer.duration,total-offset);
-            if(clipDuration>0)source.start(offset,0,clipDuration);
+            const trimStart=Math.max(0,Math.min(buffer.duration,Number(item.trimStart)||0));
+            const trimEnd=Math.max(trimStart,Math.min(buffer.duration,Number(item.trimEnd??buffer.duration)));
+            const clipDuration=Math.min(trimEnd-trimStart,total-offset);
+            if(clipDuration<=0)return;
+            const envelope=offline.createGain();source.connect(gain);gain.connect(envelope);envelope.connect(pan);pan.connect(offline.destination);
+            const fadeIn=Math.min(clipDuration,Math.max(0,Number(item.fadeIn)||0));
+            const fadeOut=Math.min(clipDuration,Math.max(0,Number(item.fadeOut)||0));
+            envelope.gain.setValueAtTime(fadeIn>0?0:1,offset);
+            if(fadeIn>0)envelope.gain.linearRampToValueAtTime(1,offset+fadeIn);
+            if(fadeOut>0){envelope.gain.setValueAtTime(1,Math.max(offset+fadeIn,offset+clipDuration-fadeOut));envelope.gain.linearRampToValueAtTime(0,offset+clipDuration);}
+            source.start(offset,trimStart,clipDuration);
         });
         setStatus('audioStatus','Rendering synchronized mix…');
         const rendered=await offline.startRendering();
