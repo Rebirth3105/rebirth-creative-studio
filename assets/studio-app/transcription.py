@@ -33,7 +33,7 @@ MAX_AUDIO_DURATION_SECONDS = 15 * 60 * 60
 CONSENT_TEXT_VERSION = "speech-processing-v1"
 
 
-def _probe_audio_duration(audio: bytes, filename: str) -> float:
+def _probe_audio_duration(audio: bytes, filename: str, operation: str = "transcribe") -> float:
     """Derive duration server-side; never trust a browser-supplied duration for billing."""
     executable = shutil.which("ffprobe")
     if not executable:
@@ -52,8 +52,10 @@ def _probe_audio_duration(audio: bytes, filename: str) -> float:
         if result.returncode != 0:
             raise HTTPException(422, "The uploaded audio duration could not be verified.")
         duration = float(result.stdout.strip())
-        if not 0.1 <= duration <= MAX_AUDIO_DURATION_SECONDS:
-            raise HTTPException(422, "Audio duration must be between 0.1 seconds and 15 hours.")
+        maximum = 10 * 60 * 60 if operation == "align" else MAX_AUDIO_DURATION_SECONDS
+        if not 0.1 <= duration <= maximum:
+            limit = "10 hours" if operation == "align" else "15 hours"
+            raise HTTPException(422, f"Audio duration must be between 0.1 seconds and {limit}.")
         return duration
     except (ValueError, subprocess.TimeoutExpired):
         raise HTTPException(422, "The uploaded audio duration could not be verified.")
@@ -544,7 +546,7 @@ async def align_transcript(transcript_id: str, request: Request,
     if not audio or len(audio) > MAX_MEDIA_BYTES:
         raise HTTPException(413, "Source audio exceeds the alignment processing limit.")
     filename = str((asset.metadata_json or {}).get("original_filename") or "recording")
-    duration_seconds = _probe_audio_duration(audio, filename)
+    duration_seconds = _probe_audio_duration(audio, filename, operation="align")
     estimated_cost = _estimate_metered_cost(duration_seconds, "align")
     try:
         confirmed_amount = Decimal(body.confirmed_cost_usd) if body.confirmed_cost_usd else None
