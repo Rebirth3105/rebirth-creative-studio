@@ -37,10 +37,19 @@ def _read_source(asset: Asset) -> bytes:
     return audio
 
 
-def _validate_characters(characters):
+def _validate_characters(characters, duration_limit: float | None = None):
+    """Validate provider character timings against the verified source duration."""
     if not isinstance(characters, list) or len(characters) > 1_000_000:
         raise ValueError("Provider returned invalid character timing data.")
+    if duration_limit is not None and (
+        not isinstance(duration_limit, (int, float))
+        or isinstance(duration_limit, bool)
+        or not math.isfinite(float(duration_limit))
+        or duration_limit <= 0
+    ):
+        raise ValueError("Verified source duration is invalid.")
     clean = []
+    previous_start = 0.0
     for item in characters:
         if (not isinstance(item, dict)
                 or not isinstance(item.get("start"), (int, float))
@@ -49,8 +58,12 @@ def _validate_characters(characters):
                 or isinstance(item.get("end"), bool)
                 or not math.isfinite(float(item["start"]))
                 or not math.isfinite(float(item["end"]))
-                or item["start"] < 0 or item["end"] < item["start"]):
+                or item["start"] < 0 or item["end"] < item["start"]
+                or item["end"] - item["start"] > 120
+                or item["start"] + 0.001 < previous_start
+                or (duration_limit is not None and item["end"] > duration_limit + 2)):
             raise ValueError("Provider returned invalid character timing data.")
+        previous_start = float(item["start"])
         clean.append({
             "text": str(item.get("text") or ""),
             "start": float(item["start"]),
@@ -203,7 +216,7 @@ def process_transcription_job(job_id: str) -> str:
             words = _validate_words(result.get("words") or [], duration_limit=approved_duration)
             if not words:
                 raise ValueError("The alignment provider returned no word timings.")
-            characters = _validate_characters(result.get("characters") or [])
+            characters = _validate_characters(result.get("characters") or [], duration_limit=approved_duration)
             loss = result.get("loss")
             if loss is not None and (
                 not isinstance(loss, (int, float)) or isinstance(loss, bool) or loss < 0
