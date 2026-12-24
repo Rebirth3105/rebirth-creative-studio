@@ -2,7 +2,7 @@ const $=id=>document.getElementById(id);
 
 let project={name:'Untitled Project',created:new Date().toISOString(),tracks:[],lyrics:'',songTitle:''};
 let takes=[],audioItems=[],videoItems=[],recorder=null,recordChunks=[],recordedBlob=null,recordedUrl=null,timerInt=null,seconds=0,activeAudio=null;
-let visualizerContext=null,visualizerSource=null,visualizerAnalyser=null,visualizerFrame=null,visualizerRecorder=null,visualizerChunks=[],visualizerCanvasStream=null,visualizerAudioDestination=null,visualizerLastBlob=null,visualizerLastUrl=null;
+let visualizerContext=null,visualizerSource=null,visualizerAnalyser=null,visualizerFrame=null,visualizerRecorder=null,visualizerChunks=[],visualizerCanvasStream=null,visualizerAudioDestination=null,visualizerLastBlob=null,visualizerLastUrl=null,visualizerRecordedDuration=0;
 
 function nav(view){
     document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===view));
@@ -383,6 +383,8 @@ async function startAudioVisualizer(){
         }
         if(visualizerContext.state==='suspended')await visualizerContext.resume();
         if(visualizerRecorder&&visualizerRecorder.state==='recording')throw Error('A visualizer recording is already running.');
+        if(audio.ended)audio.currentTime=0;
+        visualizerRecordedDuration=0;
         visualizerChunks=[];
         visualizerAudioDestination=visualizerContext.createMediaStreamDestination();
         visualizerAnalyser.connect(visualizerAudioDestination);
@@ -398,7 +400,7 @@ async function startAudioVisualizer(){
             if(!blob.size){status.textContent='No video data was recorded.';return;}
             visualizerLastBlob=blob;visualizerLastUrl=URL.createObjectURL(blob);
             const file=new File([blob],'rebirth-audio-visualizer-'+Date.now()+'.webm',{type:'video/webm'});
-            videoItems.push({name:file.name,file,url:visualizerLastUrl,duration:Number.isFinite(audio.duration)?audio.duration:0});
+            videoItems.push({name:file.name,file,url:visualizerLastUrl,duration:visualizerRecordedDuration});
             project.cloudManifestOnly=false;renderVideoTracks();persist();
             $('downloadAudioVisualizer').disabled=false;
             $('saveVisualizerCloud').disabled=false;
@@ -423,7 +425,9 @@ async function startAudioVisualizer(){
 }
 
 function stopAudioVisualizer(){
-    const audio=$('visualizerAudio');audio.pause();
+    const audio=$('visualizerAudio');
+    if(Number.isFinite(audio.currentTime))visualizerRecordedDuration=Math.max(0,audio.currentTime);
+    audio.pause();
     if(visualizerFrame){cancelAnimationFrame(visualizerFrame);visualizerFrame=null;}
     if(visualizerRecorder&&visualizerRecorder.state==='recording')visualizerRecorder.stop();
     else{$('startAudioVisualizer').disabled=false;$('stopAudioVisualizer').disabled=true;}
