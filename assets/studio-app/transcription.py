@@ -308,6 +308,38 @@ def cancel_transcription_job(job_id: str, request: Request,
     return _serialize_task(row)
 
 
+@router.get("/consents")
+def list_speech_consents(user: User = Depends(get_current_user), db: Session = Depends(get_auth_db)):
+    rows = db.query(ConsentRecord).filter(
+        ConsentRecord.owner_id == user.id,
+        ConsentRecord.purpose == "speech_processing",
+    ).order_by(ConsentRecord.granted_at.desc()).limit(200).all()
+    return {"consents": [{
+        "id": str(row.id), "asset_id": str(row.asset_id) if row.asset_id else None,
+        "provider": row.provider, "granted_at": row.granted_at.isoformat() if row.granted_at else None,
+        "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None,
+        "consent_text_version": row.consent_text_version,
+    } for row in rows]}
+
+@router.post("/consents/{consent_id}/revoke")
+def revoke_speech_consent(consent_id: str, request: Request,
+                          user: User = Depends(get_current_user),
+                          db: Session = Depends(get_auth_db)):
+    require_csrf(request)
+    try:
+        parsed = uuid.UUID(consent_id)
+    except ValueError:
+        raise HTTPException(404, "Speech-processing consent record not found.")
+    row = db.query(ConsentRecord).filter(
+        ConsentRecord.id == parsed, ConsentRecord.owner_id == user.id,
+        ConsentRecord.purpose == "speech_processing",
+    ).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Speech-processing consent record not found.")
+    if row.revoked_at is None:
+        row.revoked_at = datetime.now(timezone.utc)
+        db.commit()
+    return {"id": str(row.id), "revoked": True, "revoked_at": row.revoked_at.isoformat()}
 @router.get("/jobs/{job_id}")
 def get_transcription_job(job_id: str, user: User = Depends(get_current_user),
                           db: Session = Depends(get_auth_db)):
