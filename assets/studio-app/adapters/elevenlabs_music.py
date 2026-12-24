@@ -79,17 +79,19 @@ def build_music_request(capability: Capability, payload: Mapping[str, Any]) -> d
 
 class ElevenLabsMusicAdapter:
     provider_id = "elevenlabs"
-    capabilities = frozenset({Capability.INSTRUMENTAL, Capability.FULL_SONG})
+    capabilities = frozenset({Capability.INSTRUMENTAL, Capability.FULL_SONG, Capability.SPEECH})
 
     @staticmethod
     def _api_key(capability: Capability | None = None) -> str:
         candidates = []
         if capability is None:
-            candidates.extend([os.getenv("AI_MUSIC_API_KEY", ""), os.getenv("AI_FULL_SONG_API_KEY", "")])
+            candidates.extend([os.getenv("AI_MUSIC_API_KEY", ""), os.getenv("AI_FULL_SONG_API_KEY", ""), os.getenv("AI_SPEECH_API_KEY", "")])
         if capability == Capability.INSTRUMENTAL:
             candidates.append(os.getenv("AI_MUSIC_API_KEY", ""))
         elif capability == Capability.FULL_SONG:
             candidates.append(os.getenv("AI_FULL_SONG_API_KEY", ""))
+        elif capability == Capability.SPEECH:
+            candidates.append(os.getenv("AI_SPEECH_API_KEY", ""))
         candidates.append(os.getenv("ELEVENLABS_API_KEY", ""))
         return next((item.strip() for item in candidates if item and item.strip()), "")
 
@@ -114,6 +116,58 @@ class ElevenLabsMusicAdapter:
         project_id = payload.get("_project_id")
         if not owner_id:
             raise ValueError("Authenticated owner context is required for media persistence.")
+        if capability == Capability.SPEECH:
+            text = str(payload.get("text") or "").strip()
+            voice_id = str(payload.get("voice_id") or "").strip()
+            model_id = str(payload.get("model_id") or "eleven_multilingual_v2").strip()
+            if not text or len(text) > 5000:
+                raise ValueError("Speech text must contain 1–5000 characters.")
+            if not voice_id or len(voice_id) > 128 or any(ch.isspace() for ch in voice_id):
+                raise ValueError("A valid ElevenLabs voice_id is required.")
+            if model_id not in {"eleven_multilingual_v2", "eleven_flash_v2_5", "eleven_v3", "eleven_v4"}:
+                raise ValueError("Unsupported ElevenLabs text-to-speech model.")
+            output_format = str(payload.get("output_format") or "mp3_44100_128")
+            if output_format != "mp3_44100_128":
+                raise ValueError("Only mp3_44100_128 output is enabled.")
+            request_body = {"text": text, "model_id": model_id}
+            if payload.get("language_code"):
+                language_code = str(payload["language_code"]).strip().lower()
+                if len(language_code) != 2 or not language_code.isalpha():
+                    raise ValueError("language_code must be a two-letter ISO 639-1 code.")
+                request_body["language_code"] = language_code
+            storage = S3MediaStorage()
+            storage.assert_ready()
+            digest = hashlib.sha256()
+            size_bytes = 0
+            with tempfile.SpooledTemporaryFile(max_size=16 * 1024 * 1024, mode="w+b") as audio_file:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=10.0)) as client:
+                    async with client.stream(
+                        "POST", f"{API_BASE}/text-to-speech/{voice_id}",
+                        params={"output_format": output_format},
+                        headers={"xi-api-key": key, "Content-Type": "application/json"},
+                        json=request_body,
+                    ) as response:
+                        if response.status_code != 200:
+                            raise RuntimeError(f"ElevenLabs Text-to-Speech API returned HTTP {response.status_code}.")
+                        async for chunk in response.aiter_bytes(256 * 1024):
+                            size_bytes += len(chunk)
+                            if size_bytes > MAX_MEDIA_BYTES:
+                                raise RuntimeError("Generated speech exceeds the 500 MiB storage limit.")
+                            digest.update(chunk)
+                            audio_file.write(chunk)
+                if size_bytes < 256:
+                    raise RuntimeError("ElevenLabs returned an unexpectedly small speech artifact.")
+                audio_file.seek(0)
+                stored = storage.put_fileobj(
+                    owner_id, str(project_id) if project_id else None,
+                    "speech_audio", "audio/mpeg", audio_file, size_bytes, digest.hexdigest(),
+                )
+            stored.update({"provider": self.provider_id, "model": model_id,
+                           "capability": capability.value, "voice_id": voice_id,
+                           "character_count": len(text), "output_format": output_format})
+            return ProviderJob(provider_job_id=str(uuid.uuid4()), state=JobState.COMPLETED,
+                               progress=100, result=stored)
+
         request_body = build_music_request(capability, payload)
         storage = S3MediaStorage()
         storage.assert_ready()
