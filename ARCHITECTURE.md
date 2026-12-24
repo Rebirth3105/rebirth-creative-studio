@@ -102,7 +102,7 @@ SQLAlchemy models and the initial Alembic migration define users, revocable sess
 
 `jobs.py` persists owner-scoped jobs, checks adapter capability and live health, verifies project ownership, enforces cost confirmation, rate limits, rolling user/global budgets, active-job limits, and idempotency, then enqueues the durable job ID.
 
-`queueing.py` uses Redis/RQ queue `rebirth-provider-jobs`. `worker.py` validates jobs, polls asynchronous providers, records provider-reported progress, stores results, and persists terminal states. The worker has no production Redis service. Automatic retries, stalled-job recovery, dead-letter handling, and durable cancellation for all synchronous providers remain incomplete. Running OpenAI/ElevenLabs synchronous calls cannot be interrupted after submission; the API rejects such cancellation rather than claiming success.
+`queueing.py` uses Redis/RQ queue `rebirth-provider-jobs`. `worker.py` validates jobs, polls asynchronous providers, records provider-reported progress, stores results, and persists terminal states. PostgreSQL submission uses a transaction-scoped advisory lock plus an owner-row lock while reserving budgets/quotas and checking idempotency, preventing concurrent submissions from overspending or duplicating a user's job key. The worker has no production Redis service. Automatic retries, stalled-job recovery, dead-letter handling, and durable cancellation for all synchronous providers remain incomplete. Running OpenAI/ElevenLabs synchronous calls cannot be interrupted after submission; the API rejects such cancellation rather than claiming success.
 
 ## Current capability matrix (feature branch code, not deployed proof)
 
@@ -129,7 +129,7 @@ SQLAlchemy models and the initial Alembic migration define users, revocable sess
 | Authentication/sessions | PARTIAL | Invite-only Argon2/JWT sessions and CSRF; no email verification, MFA, or password reset |
 | Project ownership | WORKING (API layer) | Project CRUD/history routes enforce owner_id; database not provisioned |
 | Job ownership | WORKING (API layer) | Job routes filter by owner_id; queue not provisioned |
-| Asset ownership | PARTIAL | Metadata and download routes filter by owner_id; no upload/delete API |
+| Asset ownership | PARTIAL | Metadata, upload intents/completion, and downloads are owner-scoped; no asset deletion API or external-provider consent flow |
 | Durable provider queue | PARTIAL | Redis/RQ code and job API; Redis/worker not provisioned, retry/recovery incomplete |
 | Production deployment | UNVERIFIED | No deployment from this branch; live Render health and media acceptance not checked |
 
@@ -154,8 +154,8 @@ The Render web service must receive server-side environment variables from `asse
 
 ## Remaining implementation and acceptance work
 
-1. Add authenticated media upload and consent records for user audio/image transfer.
-2. Connect provider job controls and cost confirmation to Lyrics Studio and Video Editor.
+1. Add explicit, provider-and-purpose-specific consent before transferring user media to an external provider; add consent withdrawal, asset deletion, retention, and abandoned-upload cleanup.
+2. Verify provider job controls and cost-confirmation UX against real provider accounts, including quota races, failure recovery, and cancellation behavior.
 3. Add media asset history, secure upload/download, quotas, deletion, retention and backups.
 4. Complete audio editor DSP, verified MP3/WAV export, loudness/clipping analysis, and mastering.
 5. Implement source separation, transcription/alignment, image-to-video, authorized audio-to-video, and synchronization.
