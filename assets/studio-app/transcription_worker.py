@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from fastapi import HTTPException
 
@@ -55,6 +55,23 @@ def _validate_characters(characters):
     return clean
 
 
+def _provider_call_with_consent(factory, owner_id, asset_id, path, data, audio, filename, content_type):
+    """Hold the matching consent row lock throughout the external data transfer."""
+    with factory() as db:
+        consent = db.query(ConsentRecord).filter(
+            ConsentRecord.owner_id == owner_id,
+            ConsentRecord.asset_id == asset_id,
+            ConsentRecord.provider == "elevenlabs",
+            ConsentRecord.purpose == "speech_processing",
+            ConsentRecord.revoked_at.is_(None),
+            ConsentRecord.rights_confirmed.is_(True),
+        ).order_by(ConsentRecord.granted_at.desc()).with_for_update().first()
+        result = asyncio.run(_provider_post(
+            path, data=data, audio=audio, filename=filename, content_type=content_type,
+        ))
+        db.commit()
+        return result
+
 def process_transcription_job(job_id: str) -> str:
     """Execute one persisted transcription/alignment task from the RQ queue."""
     parsed = uuid.UUID(str(job_id))
@@ -84,14 +101,6 @@ def process_transcription_job(job_id: str) -> str:
             Asset.status == "READY",
             Asset.kind == "speech_audio",
         ).first()
-        consent = db.query(ConsentRecord).filter(
-            ConsentRecord.owner_id == task.owner_id,
-            ConsentRecord.asset_id == task.asset_id,
-            ConsentRecord.provider == "elevenlabs",
-            ConsentRecord.purpose == "speech_processing",
-            ConsentRecord.revoked_at.is_(None),
-            ConsentRecord.rights_confirmed.is_(True),
-        ).order_by(ConsentRecord.granted_at.desc()).first()
         transcript = None
         if task.operation == "align" and task.transcript_id:
             transcript = db.query(Transcript).filter(
@@ -121,13 +130,11 @@ def process_transcription_job(job_id: str) -> str:
             db.commit()
 
         if operation == "transcribe":
-            result = asyncio.run(_provider_post(
-                "/speech-to-text",
-                data={"model_id": "scribe_v2", "timestamps_granularity": "word"},
-                audio=audio,
-                filename=filename,
-                content_type=asset.mime_type,
-            ))
+            result = _provider_call_with_consent(
+                factory, task.owner_id, asset.id, "/speech-to-text",
+                {"model_id": "scribe_v2", "timestamps_granularity": "word"},
+                audio, filename, asset.mime_type,
+            )
             text_value = str(result.get("text") or "").strip()
             if not text_value or len(text_value) > 500_000 or not result.get("words"):
                 raise ValueError("The speech provider returned an empty transcript or no word timings.")
@@ -159,13 +166,10 @@ def process_transcription_job(job_id: str) -> str:
             return "COMPLETED"
 
         if operation == "align":
-            result = asyncio.run(_provider_post(
-                "/forced-alignment",
-                data={"text": transcript.text},
-                audio=audio,
-                filename=filename,
-                content_type=asset.mime_type,
-            ))
+            result = _provider_call_with_consent(
+                factory, task.owner_id, asset.id, "/forced-alignment",
+                {"text": transcript.text}, audio, filename, asset.mime_type,
+            )
             words = _validate_words(result.get("words") or [])
             if not words:
                 raise ValueError("The alignment provider returned no word timings.")
