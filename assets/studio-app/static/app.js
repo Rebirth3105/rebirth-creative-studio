@@ -396,7 +396,6 @@ async function startAudioVisualizer(){
         visualizerRecorder.onstop=()=>{
             const blob=new Blob(visualizerChunks,{type:'video/webm'});
             if(!blob.size){status.textContent='No video data was recorded.';return;}
-            if(visualizerLastUrl)URL.revokeObjectURL(visualizerLastUrl);
             visualizerLastBlob=blob;visualizerLastUrl=URL.createObjectURL(blob);
             const file=new File([blob],'rebirth-audio-visualizer-'+Date.now()+'.webm',{type:'video/webm'});
             videoItems.push({name:file.name,file,url:visualizerLastUrl,duration:Number.isFinite(audio.duration)?audio.duration:0});
@@ -1027,6 +1026,8 @@ function updateGeneratedAudioButton(){
     const assets=(project&&project.generatedAssets)||[];
     lastGeneratedAudioAssetId=assets.filter(x=>x.kind==='generated_audio').map(x=>x.id).pop()||null;
     $('openGeneratedAudioEditor').hidden=!lastGeneratedAudioAssetId;
+    const openVisualizer=$('openSavedVisualizer');
+    if(openVisualizer)openVisualizer.hidden=!assets.some(x=>x.kind==='audio_visualizer_video'&&x.id);
 }
 updateGeneratedAudioButton();
 
@@ -1274,6 +1275,24 @@ $('cancelTextVideo').onclick=async()=>{
 };
 
 
+async function openSavedVisualizer(){
+    const asset=(project.generatedAssets||[]).filter(x=>x.kind==='audio_visualizer_video'&&x.id).pop();
+    if(!asset){$('audioVisualizerStatus').textContent='No saved visualizer video is linked to this project.';return;}
+    try{
+        const signed=await studioApi('/api/assets/'+encodeURIComponent(asset.id)+'/download');
+        const response=await fetch(signed.url);
+        if(!response.ok)throw Error('Could not download the saved visualizer asset.');
+        const blob=await response.blob();
+        const file=new File([blob],asset.fileName||'rebirth-audio-visualizer.webm',{type:blob.type||'video/webm'});
+        const url=URL.createObjectURL(blob);
+        videoItems.push({name:file.name,file,url,duration:0});
+        renderVideoTracks();
+        $('videoPreview').src=url;
+        $('audioVisualizerStatus').textContent='Saved visualizer reopened from private cloud storage. The original cloud asset remains unchanged.';
+    }catch(error){$('audioVisualizerStatus').textContent='Could not reopen saved visualizer: '+error.message;}
+}
+$('openSavedVisualizer').onclick=openSavedVisualizer;
+
 async function uploadImportedAudioToCloud(){
     const status=$('cloudAudioStatus');
     const button=$('uploadAudioCloud');
@@ -1433,6 +1452,7 @@ $('saveVisualizerCloud').onclick=async()=>{
         const verified=await studioApi('/api/assets/'+encodeURIComponent(intent.asset_id)+'/complete',{method:'POST'});
         project.generatedAssets=project.generatedAssets||[];
         project.generatedAssets.push({id:verified.id,kind:'audio_visualizer_video',fileName:file.name,mimeType:verified.mime_type,sizeBytes:verified.size_bytes});
+        updateGeneratedAudioButton();
         const cloudSaved=await saveCloudProject();
         if(!cloudSaved)throw Error('The video was uploaded and verified, but the project manifest update failed. Its asset ID is '+verified.id+'.');
         status.textContent='Visualizer video uploaded, verified and linked to the private cloud project. It was generated locally and was not sent to an AI provider.';
