@@ -5,6 +5,7 @@ import os
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pathlib import Path
+from providers import ProviderRegistry
 import tempfile
 import subprocess
 import shutil
@@ -38,6 +39,16 @@ def health():
         "status": "ok",
         "ffmpeg_available": bool(ffmpeg)
     }
+
+
+
+
+# ---------------- SAFE PROVIDER CAPABILITY STATUS ----------------
+
+@app.get("/api/capabilities")
+def provider_capabilities():
+    """Expose provider configuration state without exposing credentials."""
+    return {"capabilities": ProviderRegistry().status()}
 
 
 # ---------------- FREE LYRICS GENERATOR ----------------
