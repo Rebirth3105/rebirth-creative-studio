@@ -47,6 +47,15 @@ class DatabaseSchemaTests(unittest.TestCase):
         from models import ProviderJob
         self.assertIn("cost_approved_at", ProviderJob.__table__.c)
 
+    def test_usage_records_are_unique_per_provider_job(self):
+        from models import UsageRecord
+        constraints = UsageRecord.__table__.constraints
+        self.assertTrue(any(
+            isinstance(item, UniqueConstraint)
+            and set(item.columns.keys()) == {"job_id"}
+            for item in constraints
+        ))
+
     def test_postgres_urls_are_normalized(self):
         self.assertEqual(
             normalize_database_url("postgres://user:pass@db.example/app"),
