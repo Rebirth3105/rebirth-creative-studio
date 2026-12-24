@@ -241,9 +241,6 @@ async def create_job(body: JobCreateRequest, request: Request,
     confirmed = body.confirmed_cost_usd.quantize(Decimal("0.0001"))
     if confirmed != amount:
         raise HTTPException(409, "The confirmed estimate differs from the current server estimate. Request a new estimate.")
-    _ensure_media_storage(capability)
-    storage_reservation = _storage_reservation(capability, body.payload)
-    _check_storage_quota(user.id, storage_reservation, db)
     if body.idempotency_key:
         existing = db.query(ProviderJobRecord).filter(
             ProviderJobRecord.owner_id == user.id,
@@ -259,6 +256,9 @@ async def create_job(body: JobCreateRequest, request: Request,
                 raise HTTPException(409, "Idempotency key was already used for a different request.")
             return _safe_result(existing)
 
+    _ensure_media_storage(capability)
+    storage_reservation = _storage_reservation(capability, body.payload)
+    _check_storage_quota(user.id, storage_reservation, db)
     _check_budget(user.id, amount, db)
     job = ProviderJobRecord(
         owner_id=user.id,
