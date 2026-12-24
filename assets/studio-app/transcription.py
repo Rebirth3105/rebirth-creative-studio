@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -446,6 +446,11 @@ class TranscriptUpdate(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_TRANSCRIPT_TEXT)
 
 
+class CostConfirmation(BaseModel):
+    confirm_cost: bool = False
+    confirmed_cost_usd: str = ""
+
+
 @router.get("")
 def list_transcripts(project_id: str, user: User = Depends(get_current_user),
                      db: Session = Depends(get_auth_db)):
@@ -481,6 +486,7 @@ def update_transcript(transcript_id: str, body: TranscriptUpdate, request: Reque
 
 @router.post("/{transcript_id}/align", status_code=202)
 async def align_transcript(transcript_id: str, request: Request,
+                           body: CostConfirmation = Body(default=CostConfirmation()),
                            user: User = Depends(get_current_user),
                            db: Session = Depends(get_auth_db)):
     require_csrf(request)
@@ -525,10 +531,32 @@ async def align_transcript(transcript_id: str, request: Request,
             db.refresh(existing)
             return _enqueue_task(existing, db)
         return _serialize_task(existing)
+    storage = S3MediaStorage()
+    try:
+        response = storage.client.get_object(Bucket=storage.config.bucket, Key=asset.storage_key)
+        source_body = response["Body"]
+        try:
+            audio = source_body.read(MAX_MEDIA_BYTES + 1)
+        finally:
+            source_body.close()
+    except Exception:
+        raise HTTPException(503, "Private source audio is unavailable for alignment cost estimation.")
+    if not audio or len(audio) > MAX_MEDIA_BYTES:
+        raise HTTPException(413, "Source audio exceeds the alignment processing limit.")
+    filename = str((asset.metadata_json or {}).get("original_filename") or "recording")
+    duration_seconds = _probe_audio_duration(audio, filename)
+    estimated_cost = _estimate_metered_cost(duration_seconds, "align")
+    try:
+        confirmed_amount = Decimal(body.confirmed_cost_usd) if body.confirmed_cost_usd else None
+    except InvalidOperation:
+        confirmed_amount = None
+    if not body.confirm_cost or confirmed_amount != estimated_cost:
+        raise _cost_confirmation_error(estimated_cost, duration_seconds, "align")
     task = TranscriptionJob(
         owner_id=user.id, project_id=row.project_id, asset_id=asset.id,
         transcript_id=row.id, operation="align", state="QUEUED",
-        idempotency_key=key, progress=0, result_json={},
+        idempotency_key=key, progress=0,
+        result_json={"estimated_cost_usd": str(estimated_cost), "duration_seconds": duration_seconds},
     )
     db.add(task)
     db.commit()
