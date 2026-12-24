@@ -66,6 +66,7 @@ def upgrade() -> None:
         sa.Column("mime_type", sa.String(160), nullable=False),
         sa.Column("size_bytes", sa.Integer(), nullable=False),
         sa.Column("sha256", sa.String(64), nullable=False),
+        sa.Column("status", sa.String(24), nullable=False, server_default="READY"),
         sa.Column("original_asset_id", sa.Uuid(), sa.ForeignKey("assets.id", ondelete="RESTRICT")),
         sa.Column("metadata_json", sa.JSON(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
