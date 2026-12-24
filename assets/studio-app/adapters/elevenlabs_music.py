@@ -146,7 +146,7 @@ class ElevenLabsMusicAdapter:
             result=stored,
         )
 
-    async def get_job(self, provider_job_id: str) -> ProviderJob:
+    async def get_job(self, provider_job_id: str, context: Mapping[str, Any] | None = None) -> ProviderJob:
         raise NotImplementedError("ElevenLabs Music compose is a synchronous response API.")
 
     async def cancel(self, provider_job_id: str) -> bool:
