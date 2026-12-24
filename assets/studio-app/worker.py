@@ -16,6 +16,16 @@ from models import ProviderJob as ProviderJobRecord
 from providers import Capability, ProviderRegistry, JobState as AdapterJobState
 
 
+_ENGINE = None
+
+
+def _get_worker_engine():
+    global _ENGINE
+    if _ENGINE is None:
+        _ENGINE = build_engine()
+    return _ENGINE
+
+
 def _update_job(factory: Any, job_id: uuid.UUID, **changes: Any) -> bool:
     with factory() as session:
         row = session.get(ProviderJobRecord, job_id)
@@ -38,6 +48,10 @@ async def _run_adapter(job_id: uuid.UUID, adapter: Any, capability: Capability,
     submitted = await adapter.submit(capability, payload)
     provider_job_id = submitted.provider_job_id
     state = submitted.state
+    initial_changes: dict[str, Any] = {"provider_job_id": provider_job_id, "state": state.value}
+    if submitted.progress is not None and 0 <= submitted.progress <= 100:
+        initial_changes["progress"] = Decimal(str(submitted.progress))
+    _update_job(factory, job_id, **initial_changes)
 
     if state == AdapterJobState.COMPLETED:
         _update_job(factory, job_id, state="COMPLETED", progress=Decimal("100"),
@@ -90,7 +104,7 @@ async def _run_adapter(job_id: uuid.UUID, adapter: Any, capability: Capability,
 
 def process_provider_job(job_id: str) -> str:
     parsed_id = uuid.UUID(str(job_id))
-    engine = build_engine()
+    engine = _get_worker_engine()
     factory = session_factory(engine)
 
     with factory() as session:
@@ -123,5 +137,28 @@ def process_provider_job(job_id: str) -> str:
                     error_message="The selected provider does not support this capability.")
         return "FAILED"
 
+    capability_status = next(
+        (item for item in registry.status() if item["capability"] == capability.value),
+        None,
+    )
+    if not capability_status or capability_status["provider"] != provider_id or capability_status["state"] != "configured_unverified":
+        _update_job(factory, parsed_id, state="FAILED", error_code="provider_not_configured",
+                    error_message="The selected provider or its server-side credential is not configured.")
+        return "FAILED"
+
+    try:
+        health = asyncio.run(adapter.health_check())
+    except Exception:
+        health = None
+    if health is None or not health.healthy:
+        _update_job(factory, parsed_id, state="FAILED", error_code="provider_health_check_failed",
+                    error_message="The selected provider failed its health check.")
+        return "FAILED"
+
     _update_job(factory, parsed_id, state="RUNNING", error_code=None, error_message=None)
-    return asyncio.run(_run_adapter(parsed_id, adapter, capability, payload, factory))
+    try:
+        return asyncio.run(_run_adapter(parsed_id, adapter, capability, payload, factory))
+    except Exception:
+        _update_job(factory, parsed_id, state="FAILED", error_code="provider_request_failed",
+                    error_message="The provider request failed. Check server diagnostics without exposing credentials.")
+        return "FAILED"
