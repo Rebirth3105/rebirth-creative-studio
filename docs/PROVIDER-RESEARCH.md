@@ -49,6 +49,11 @@ This is an initial architecture-selection review, not a claim that any provider 
 - The model is explicitly configured through `OPENAI_LYRICS_MODEL`; no model ID is hard-coded. API billing is separate from ChatGPT subscriptions. The worker requires a stored cost estimate and approval timestamp before execution.
 - The output is saved to the job result and, when a project is attached, a versioned `LyricsRevision`. No real API call has been made because credentials, model selection, and cost approval are not configured.
 
+### Provider job cost confirmation
+- The authenticated job API recomputes estimates on the server and requires an exact user-confirmed estimate before enqueueing paid work. It also verifies project ownership, provider selection, adapter capability, provider health, and idempotency.
+- Runway uses the published credit schedule in code. OpenAI requires current per-million-token rates via `OPENAI_LYRICS_INPUT_USD_PER_MILLION_TOKENS` and `OPENAI_LYRICS_OUTPUT_USD_PER_MILLION_TOKENS`. ElevenLabs uses an operator-configured effective plan rate via `ELEVENLABS_MUSIC_COST_PER_MINUTE_USD`; this is not represented as a vendor quote. All configurable estimates apply `AI_COST_ESTIMATE_MARGIN`.
+- Without required pricing values, estimate requests fail closed. No provider job can be queued without explicit cost confirmation.
+
 ## Implemented adapter boundary
 
 The branch now contains `adapters/elevenlabs_music.py` and `adapters/runway_video.py`. ElevenLabs calls the official `POST /v1/music` endpoint, uses `music_v2_5` composition plans for lyric-led full songs, forces instrumental mode for instrumental requests, validates section durations and singing directions, and writes returned audio to private S3. Runway calls the official text-to-video endpoint, persists the asynchronous task ID, polls provider status, and stores completed MP4 output in private S3. The worker refuses provider execution unless an estimated cost and explicit approval timestamp are stored. The ElevenLabs adapter does not support isolated vocal-only generation; that capability remains unavailable. No paid generation request has been sent from this environment because no credentials or cost approval were provided.
