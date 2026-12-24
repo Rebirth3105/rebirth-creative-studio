@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from auth_routes import _rate_limit, get_auth_db, get_current_user, require_csrf
 from models import Asset, Project, ProviderJob as ProviderJobRecord, User
+from assets import CONSENT_PURPOSE, require_external_media_consent
 from pricing import estimate_job_cost
 from provider_adapters import build_provider_registry
 from providers import Capability
@@ -77,6 +78,29 @@ def _prepare(provider: str, capability_value: str, payload: dict[str, Any]):
 
 async def _estimate(body: JobEstimateRequest, user: User, db: Session):
     _owned_project(body.project_id, user, db)
+    try:
+        requested_capability = Capability(body.capability)
+    except ValueError:
+        raise HTTPException(422, "Unsupported provider capability.")
+    if requested_capability == Capability.AUDIO_TO_VIDEO:
+        source_asset_id = body.payload.get("source_asset_id")
+        if not isinstance(source_asset_id, str):
+            raise HTTPException(422, "Audio-to-video requires a persisted source_asset_id.")
+        try:
+            parsed_asset_id = uuid.UUID(source_asset_id)
+        except ValueError:
+            raise HTTPException(422, "Audio source asset identifier is invalid.")
+        source_asset = db.query(Asset).filter(
+            Asset.id == parsed_asset_id, Asset.owner_id == user.id
+        ).first()
+        if source_asset is None:
+            raise HTTPException(404, "Audio source asset not found.")
+        # This check runs on the server for both estimates and submissions. A
+        # browser checkbox or a consent for another provider/asset/purpose is
+        # never sufficient authorization.
+        require_external_media_consent(
+            db, user, source_asset, body.provider, CONSENT_PURPOSE,
+        )
     capability, adapter = _prepare(body.provider, body.capability, body.payload)
     try:
         health = await adapter.health_check()
