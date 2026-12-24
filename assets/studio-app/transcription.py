@@ -6,6 +6,7 @@ explicit provider-processing authorization and stores the source audio privately
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import uuid
 import shutil
@@ -172,9 +173,12 @@ def _validate_words(words: Any, duration_limit: float | None = None) -> list[dic
         start, end = item.get("start"), item.get("end")
         if (not word or not isinstance(start, (int, float)) or isinstance(start, bool)
                 or not isinstance(end, (int, float)) or isinstance(end, bool)
+                or not math.isfinite(float(start)) or not math.isfinite(float(end))
                 or start < 0 or end < start or end - start > 120
                 or start + 0.001 < previous_start
-                or (duration_limit is not None and end > duration_limit + 2)):
+                or (duration_limit is not None and (
+                    not math.isfinite(float(duration_limit)) or end > duration_limit + 2
+                ))):
             raise ValueError("Provider returned invalid or non-monotonic word timestamps.")
         previous_start = float(start)
         clean.append({
