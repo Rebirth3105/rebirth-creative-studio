@@ -48,11 +48,13 @@ These are code implementations, not proof that production services are provision
 | `POST /api/jobs` | Create paid provider job | Authenticated, CSRF, explicit cost confirmation, budget/quota checks |
 | `GET /api/jobs` and `GET /api/jobs/{id}` | List/read owned jobs | Owner-filtered |
 | `POST /api/jobs/{id}/cancel` | Cancel queued or supported running jobs | Owner-filtered and CSRF-protected |
-| `GET /api/assets/{id}` | Read generated asset metadata | Owner-filtered |
+| `POST /api/assets/upload-intents` | Create a private S3 upload form | Authenticated, CSRF, project ownership, MIME/size and storage-quota checks |
+| `POST /api/assets/{id}/complete` | Verify uploaded object and mark ready | Authenticated, CSRF, streamed hash and media-signature validation |
+| `GET /api/assets` and `GET /api/assets/{id}` | List/read owned asset metadata | Owner-filtered |
 | `GET /api/assets/{id}/download` | Obtain a five-minute signed download URL | Owner-filtered; requires configured private S3 |
 | `POST /api/render-video` | Existing FFmpeg concatenation | Still synchronous; not moved to RQ |
 
-Lyrics Studio now exposes cost-confirmed AI lyrics, instrumental, and full-song job controls; Video Editor exposes cost-confirmed Runway text-to-video controls. These actions require configured providers and infrastructure. There is no authenticated user-upload endpoint yet.
+Lyrics Studio now exposes cost-confirmed AI lyrics, instrumental, and full-song job controls; Video Editor exposes cost-confirmed Runway text-to-video controls. These actions require configured providers and infrastructure. Authenticated private-S3 upload endpoints are available, but no external-provider consent flow or asset deletion workflow exists yet.
 
 ## Provider integration boundary
 
