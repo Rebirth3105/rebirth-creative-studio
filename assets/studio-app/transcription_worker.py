@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 
@@ -87,7 +87,18 @@ def process_transcription_job(job_id: str) -> str:
         # RQ's job ID is stable. Do not issue a second metered provider request
         # if the same task is delivered again while its first attempt is active.
         if task.state == "RUNNING":
-            return "ALREADY_RUNNING"
+            started = task.started_at
+            if started is not None and started.tzinfo is None:
+                started = started.replace(tzinfo=timezone.utc)
+            if started is not None and datetime.now(timezone.utc) - started < timedelta(minutes=25):
+                return "ALREADY_RUNNING"
+            # Never repeat a metered provider call automatically after worker loss.
+            task.state = "FAILED"
+            task.error_code = "worker_interrupted"
+            task.error_message = "The worker stopped during processing. Check provider usage before submitting a new request."
+            task.completed_at = datetime.now(timezone.utc)
+            db.commit()
+            return "FAILED"
         task.state = "RUNNING"
         task.progress = 5
         task.attempt_count += 1
