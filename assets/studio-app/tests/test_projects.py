@@ -100,7 +100,7 @@ class ProjectOwnershipTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(imported.status_code, 200)
         self.assertNotEqual(imported.json()["id"], project_id)
-        self.assertEqual((await self.client_a.get("/api/projects")).json()["projects"].__len__(), 2)
+        self.assertEqual(len((await self.client_a.get("/api/projects")).json()["projects"]), 2)
 
     async def test_cloud_manifest_rejects_browser_only_media_urls(self):
         csrf = self.client_a.cookies.get("rebirth_csrf")
