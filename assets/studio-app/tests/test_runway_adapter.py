@@ -1,7 +1,7 @@
 import unittest
 from decimal import Decimal
 
-from adapters.runway_video import build_runway_request, estimate_runway_cost, _allowed_output_host
+from adapters.runway_video import (build_runway_request, estimate_runway_cost, _allowed_output_host,\n    build_runway_image_request, estimate_runway_image_cost)
 
 
 class RunwayVideoRequestTests(unittest.TestCase):
@@ -26,6 +26,37 @@ class RunwayVideoRequestTests(unittest.TestCase):
             build_runway_request({"promptText": "x" * 2049})
         with self.assertRaises(ValueError):
             build_runway_request({"promptText": "short", "duration": 61})
+
+    def test_image_to_video_uses_gen4_turbo_and_private_source_url(self):
+        request = build_runway_image_request({
+            "_source_image_url": "https://private-bucket.example/signed-object?signature=short-lived",
+            "promptText": "A slow cinematic camera push toward the subject",
+            "duration": 5,
+            "ratio": "1280:720",
+        })
+        self.assertEqual(request["model"], "gen4_turbo")
+        self.assertEqual(request["promptImage"], "https://private-bucket.example/signed-object?signature=short-lived")
+        self.assertEqual(request["duration"], 5)
+        self.assertEqual(request["ratio"], "1280:720")
+
+    def test_image_to_video_cost_uses_published_gen4_turbo_rate(self):
+        credits, cost = estimate_runway_image_cost(5)
+        self.assertEqual(credits, 25)
+        self.assertEqual(cost, Decimal("0.25"))
+
+    def test_image_to_video_rejects_missing_source_prompt_and_invalid_duration(self):
+        with self.assertRaises(ValueError):
+            build_runway_image_request({"promptText": "move"})
+        with self.assertRaises(ValueError):
+            build_runway_image_request({
+                "_source_image_url": "https://bucket.example/image.jpg",
+                "promptText": "move", "duration": 11,
+            })
+        with self.assertRaises(ValueError):
+            build_runway_image_request({
+                "_source_image_url": "https://bucket.example/image.jpg",
+                "promptText": "move", "ratio": "16:9",
+            })
 
     def test_output_url_allowlist_rejects_non_provider_hosts(self):
         self.assertTrue(_allowed_output_host("https://cdn.runwayml.com/output.mp4"))
