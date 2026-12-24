@@ -724,6 +724,8 @@ async function openCloudProject(id){
         if(current)localStorage.setItem('rebirthStudioPreviousLocalProject',current);
         const data=await studioApi('/api/projects/'+encodeURIComponent(id));
         project={...(data.manifest||{}),cloudId:data.id,cloudVersion:data.version,cloudManifestOnly:true};
+        lastGeneratedAudioAssetId=(project.generatedAssets||[]).filter(x=>x.kind==='generated_audio').map(x=>x.id).pop()||null;
+        $('openGeneratedAudioEditor').hidden=!lastGeneratedAudioAssetId;
         audioItems=[];
         videoItems=[];
         takes=[];
@@ -776,6 +778,43 @@ $('accountRegister').onclick=async()=>{
         $('accountInvite').value='';
         await refreshAccount();
 
+async function openGeneratedAudioInEditor(){
+    const id=lastGeneratedAudioAssetId||(project.generatedAssets||[]).filter(x=>x.kind==='generated_audio').map(x=>x.id).pop();
+    if(!id){
+        alert('No generated audio asset is available in this project.');
+        return;
+    }
+    try{
+        const signed=await studioApi('/api/assets/'+encodeURIComponent(id)+'/download');
+        const response=await fetch(signed.url);
+        if(!response.ok)throw Error('Could not retrieve the generated audio asset.');
+        const blob=await response.blob();
+        const metadataUrl=URL.createObjectURL(blob);
+        const duration=await new Promise(resolve=>{
+            const audio=new Audio();
+            audio.preload='metadata';
+            audio.onloadedmetadata=()=>resolve(Number.isFinite(audio.duration)?audio.duration:0);
+            audio.onerror=()=>resolve(0);
+            audio.src=metadataUrl;
+        });
+        URL.revokeObjectURL(metadataUrl);
+        const file=new File([blob],'generated-song-'+Date.now()+'.mp3',{type:blob.type||'audio/mpeg'});
+        const url=URL.createObjectURL(blob);
+        project.cloudManifestOnly=false;
+        audioItems.push({name:file.name,url,file,duration});
+        renderTracks();
+        persist();
+        const nav=document.querySelector('.nav[data-view="audio"]');
+        if(nav)nav.click();
+        setStatus('saveState','Generated audio opened in Audio Editor; source asset remains in cloud storage');
+    }catch(error){
+        $('musicJobStatus').textContent='Could not open generated audio in the editor: '+error.message;
+    }
+}
+
+$('openGeneratedAudioEditor').onclick=openGeneratedAudioInEditor;
+
+
 function buildFullSongCompositionPlan(){
     const lyrics=String($('lyricsText').value||'').trim();
     if(!lyrics)throw Error('Add complete lyrics to the editor before generating a sung full song.');
@@ -814,6 +853,7 @@ function buildFullSongCompositionPlan(){
 }
 
 let activeMusicJobId=null;
+let lastGeneratedAudioAssetId=null;
 
 async function runMusicGeneration(capability){
     const instrumental=capability==='instrumental';
@@ -1332,6 +1372,8 @@ refreshAccount();
                     provider:'elevenlabs',
                     capability
                 });
+                lastGeneratedAudioAssetId=current.result_asset_id;
+                $('openGeneratedAudioEditor').hidden=false;
                 persist();
                 await saveCloudProject();
                 status.textContent=instrumental
