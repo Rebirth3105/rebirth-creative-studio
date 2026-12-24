@@ -577,4 +577,5 @@ async function loadCapabilities(){
 
 /* RESTORE SAVED PROJECT */
 
-loadLocal();\nloadCapabilities();
+loadLocal();
+loadCapabilities();
