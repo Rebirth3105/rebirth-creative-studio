@@ -9,7 +9,11 @@
 - Optional video export streams uploads in 1 MiB chunks, caps each clip at 250 MiB and aggregate uploads at 500 MiB, and bounds each FFmpeg stage to 10 minutes. It still runs in the web request and is not a durable background render job.
 - Lyrics generation is a deterministic local English template, not an AI model.
 - Microphone capture uses the browser MediaRecorder API and records the user's actual microphone.
-- There is no application authentication, user authorization, configured object-storage bucket, or configured Redis service. PostgreSQL ORM models/migration, private S3 presigned-storage service, Redis/RQ queue/worker code, real OpenAI Responses, ElevenLabs Music, and Runway PixVerse V7 adapters now exist. No database, bucket, or Redis service is provisioned, no API credentials are configured, and no authenticated endpoint creates jobs or uploads.
+- Invite-only authentication and revocable session primitives now exist, but no project/job/media endpoint enforces per-user ownership yet. There is no configured object-storage bucket or configured Redis service. PostgreSQL ORM models/migration, private S3 presigned-storage service, Redis/RQ queue/worker code, real OpenAI Responses, ElevenLabs Music, and Runway PixVerse V7 adapters now exist. No database, bucket, or Redis service is provisioned, no API credentials are configured, and no authenticated endpoint creates jobs or uploads.
+
+## Authentication status
+
+Invite-only registration, Argon2 password hashing, signed 12-hour HttpOnly sessions, database-backed revocation, double-submit CSRF, and login/register rate limiting are implemented. Registration is disabled unless `REGISTRATION_INVITE_CODE` is set. Production must set `AUTH_SECRET_KEY`, HTTPS `APP_BASE_URL`, and Redis for distributed rate limiting. Email verification, password reset, MFA, admin roles, sign-in UI, and ownership-protected project/job/media routes are not implemented. See [AUTHENTICATION.md](docs/AUTHENTICATION.md).
 
 ## Provider integration boundary
 
