@@ -2,7 +2,6 @@ const $=id=>document.getElementById(id);
 
 let project={name:'Untitled Project',created:new Date().toISOString(),tracks:[],lyrics:'',songTitle:''};
 let takes=[],audioItems=[],videoItems=[],recorder=null,recordChunks=[],recordedBlob=null,recordedUrl=null,timerInt=null,seconds=0,activeAudio=null;
-let timelineAudioContext=null;
 let visualizerContext=null,visualizerSource=null,visualizerAnalyser=null,visualizerFrame=null,visualizerRecorder=null,visualizerChunks=[],visualizerCanvasStream=null,visualizerAudioDestination=null,visualizerLastBlob=null,visualizerLastUrl=null,visualizerRecordedDuration=0;
 
 function nav(view){
@@ -23,7 +22,7 @@ function setStatus(id,msg){
 function persist(){
     if(!project.cloudManifestOnly){
         project.tracks=[
-            ...audioItems.map(x=>({name:x.name,type:'audio',duration:x.duration||0,offset:Number(x.offset)||0,gain:Number.isFinite(Number(x.gain))?Number(x.gain):1,pan:Number(x.pan)||0,muted:!!x.muted,solo:!!x.solo})),
+            ...audioItems.map(x=>({name:x.name,type:'audio',duration:x.duration||0})),
             ...videoItems.map(x=>({name:x.name,type:'video',duration:x.duration||0}))
         ];
     }
@@ -246,177 +245,6 @@ function renderTakes(){
     });
 }
 
-/* SPEECH-TO-TEXT AND WORD-LEVEL ALIGNMENT */
-let activeTranscript=null;
-function transcriptCsrf(){return csrfValue();}
-async function waitForTranscriptionJob(jobId,status){
-    const started=Date.now();let delay=1200;
-    while(Date.now()-started<30*60*1000){
-        const job=await studioApi('/api/transcriptions/jobs/'+encodeURIComponent(jobId));
-        if(job.state==='COMPLETED')return job;
-        if(job.state==='FAILED'||job.state==='CANCELLED')throw Error(job.error_message||'Background speech processing failed.');
-        status.textContent=(job.operation==='align'?'Aligning words':'Transcribing audio')+'… '+Math.round(job.progress||0)+'%';
-        await new Promise(resolve=>setTimeout(resolve,delay));delay=Math.min(5000,Math.round(delay*1.35));
-    }
-    throw Error('Processing is still running. Reopen the project and check the transcription job status before submitting another request.');
-}
-
-function downloadTranscriptFile(content,name,type){
-    const blob=new Blob([content],{type});const url=URL.createObjectURL(blob);
-    const a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url);
-}
-function transcriptTime(seconds){
-    const ms=Math.max(0,Math.round(Number(seconds||0)*1000));
-    const h=Math.floor(ms/3600000),m=Math.floor(ms%3600000/60000),s=Math.floor(ms%60000/1000),r=ms%1000;
-    return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0')+','+String(r).padStart(3,'0');
-}
-function renderTranscriptWords(words){
-    const el=$('transcriptWords');el.replaceChildren();el.className=words.length?'tracks transcript-word-list':'tracks empty';
-    if(!words.length){el.textContent='Word-level timings will appear after successful alignment.';return;}
-    words.forEach((word,index)=>{
-        const row=document.createElement('div');row.className='track transcript-word';row.dataset.wordIndex=String(index);
-        const seek=document.createElement('button');seek.type='button';seek.className='transcript-word-seek';seek.textContent=word.text;
-        seek.title='Seek audio to '+Number(word.start).toFixed(3)+' seconds';
-        seek.onclick=()=>seekTimeline(Number(word.start)||0);
-        const time=document.createElement('small');time.textContent=Number(word.start).toFixed(3)+'s – '+Number(word.end).toFixed(3)+'s';
-        row.append(seek,time);el.append(row);
-    });
-    renderTimelineMarkers(words);
-    updateTranscriptPlaybackHighlight(timelinePosition);
-}
-function exportTranscript(kind){
-    if(!activeTranscript)return;
-    const words=activeTranscript.words||[];
-    if(!words.length){$('transcriptionStatus').textContent='Align this transcript before exporting timed subtitles.';return;}
-    const groups=[];let current=[];
-    for(const word of words){
-        current.push(word);
-        if(/[.!?]$/.test(word.text)||current.length>=12){groups.push(current);current=[];}
-    }
-    if(current.length)groups.push(current);
-    const lines=groups.map((group,i)=>{
-        const start=group[0].start,end=group[group.length-1].end,text=group.map(w=>w.text).join(' ');
-        return kind==='srt'?(i+1)+'\n'+transcriptTime(start)+' --> '+transcriptTime(end)+'\n'+text:(i+1)+'\n'+transcriptTime(start).replace(',', '.')+' --> '+transcriptTime(end).replace(',', '.')+'\n'+text;
-    });
-    downloadTranscriptFile(kind==='srt'?lines.join('\n\n')+'\n':'WEBVTT\n\n'+lines.join('\n\n')+'\n','rebirth-transcript.'+kind,kind==='srt'?'application/x-subrip':'text/vtt');
-}
-let transcriptionRequestKey=null;
-
-async function uploadPrivateAsset(file,kind,projectId){
-    const mime=({'audio/mp3':'audio/mpeg','audio/wave':'audio/wav','audio/x-m4a':'audio/mp4'}[file.type]||file.type);
-    const intent=await studioApi('/api/assets/upload-intents',{method:'POST',body:JSON.stringify({
-        project_id:projectId,kind,content_type:mime,size_bytes:file.size,rights_confirmed:true
-    })});
-    const form=new FormData();
-    Object.entries(intent.upload.fields||{}).forEach(([key,value])=>form.append(key,value));
-    form.append('file',file,file.name);
-    const response=await fetch(intent.upload.url,{method:'POST',body:form,credentials:'omit'});
-    if(!response.ok)throw Error('Private upload failed with HTTP '+response.status+'.');
-    return await studioApi('/api/assets/'+encodeURIComponent(intent.asset_id)+'/complete',{method:'POST'});
-}
-$('runTranscription').onclick=async()=>{
-    const file=$('transcriptionAudio').files[0],status=$('transcriptionStatus'),button=$('runTranscription');
-    if(!file){status.textContent='Choose an audio file first.';return;}
-    if(!['audio/mpeg','audio/mp3','audio/wav','audio/x-wav','audio/mp4','audio/webm'].includes(file.type)){
-        status.textContent='Use MP3, WAV, M4A or WebM audio.';return;
-    }
-    if(!$('transcriptionRights').checked||!$('transcriptionProviderConsent').checked){
-        status.textContent='Both rights confirmation and explicit ElevenLabs authorization are required.';return;
-    }
-    button.disabled=true;
-    try{
-        if(!await saveCloudProject()||!project.cloudId)throw Error('Sign in and save this project to private cloud storage first.');
-        const duration=await new Promise((resolve,reject)=>{
-            const probe=new Audio();probe.preload='metadata';
-            probe.onloadedmetadata=()=>resolve(Number.isFinite(probe.duration)?probe.duration:0);
-            probe.onerror=()=>reject(Error('The selected audio duration could not be read.'));
-            probe.src=URL.createObjectURL(file);
-        });
-        if(!duration||duration>54000)throw Error('Audio duration must be between 0.1 seconds and 15 hours.');
-        status.textContent='Uploading source audio to your private project storage…';
-        const source=await uploadPrivateAsset(file,'source_audio',project.cloudId);
-        project.sourceAssets=project.sourceAssets||[];
-        project.sourceAssets.push({id:source.id,kind:source.kind,fileName:file.name,mimeType:source.mime_type,sizeBytes:source.size_bytes});
-        await saveCloudProject();
-        const policyResponse=await studioApi('/api/assets/consent-policies?purpose=speech_to_text');
-        const policy=(policyResponse.providers||[]).find(item=>item.provider==='elevenlabs');
-        if(!policy)throw Error(policyResponse.message||'No reviewed ElevenLabs transcription disclosure is configured.');
-        const disclosureAccepted=confirm(policy.consent_text+'\\n\\nContinue only if you agree to this exact provider, asset purpose and retention policy.');
-        if(!disclosureAccepted){status.textContent='Cancelled before external processing authorization.';return;}
-        await studioApi('/api/assets/consents',{method:'POST',body:JSON.stringify({
-            asset_id:source.id,provider:'elevenlabs',purpose:'speech_to_text',
-            consent_text_version:policy.consent_text_version,
-            rights_confirmed:true,authorize_external_processing:true
-        })});
-        const request={project_id:project.cloudId,provider:'elevenlabs',capability:'transcription',
-            payload:{source_asset_id:source.id,duration_seconds:duration,model_id:'scribe_v3',diarize:true}};
-        status.textContent='Checking Scribe availability and calculating the configured per-minute estimate…';
-        const estimate=await studioApi('/api/jobs/estimate',{method:'POST',body:JSON.stringify(request)});
-        const approved=confirm([
-            'Send this audio to ElevenLabs Scribe for transcription?',
-            'Audio duration: '+duration.toFixed(1)+' seconds',
-            'Model: '+estimate.details.model,
-            'Word-level timestamps: enabled',
-            'Estimated cost: $'+estimate.estimated_cost_usd+' USD',
-            'The estimate uses the operator-configured per-minute rate and may differ from actual billing.'
-        ].join(String.fromCharCode(10)));
-        if(!approved){status.textContent='Cancelled before provider submission. No transcription job was created.';return;}
-        const key=(window.crypto&&window.crypto.randomUUID)?window.crypto.randomUUID():'scribe-'+Date.now()+'-'+Math.random().toString(16).slice(2);
-        const job=await studioApi('/api/jobs',{method:'POST',body:JSON.stringify({...request,confirm_cost:true,
-            confirmed_cost_usd:estimate.estimated_cost_usd,idempotency_key:key})});
-        status.textContent='Scribe job '+job.id+' queued. Waiting for provider response…';
-        let current=null;
-        for(let attempt=0;attempt<180;attempt++){
-            await new Promise(resolve=>setTimeout(resolve,2000));
-            current=await studioApi('/api/jobs/'+encodeURIComponent(job.id));
-            status.textContent='Transcription job state: '+current.state+'.';
-            if(current.state==='COMPLETED')break;
-            if(current.state==='FAILED'||current.state==='CANCELLED')throw Error(current.error_message||('Transcription ended with '+current.state+'.'));
-        }
-        if(!current||current.state!=='COMPLETED')throw Error('Transcription is still processing. The durable job remains in provider job history.');
-        if(!current.result_asset_id)throw Error('Scribe completed without a persisted transcript asset.');
-        const signed=await studioApi('/api/assets/'+encodeURIComponent(current.result_asset_id)+'/download');
-        const response=await fetch(signed.url);
-        if(!response.ok)throw Error('The saved transcript artifact could not be retrieved.');
-        const transcript=await response.json();
-        if(!Array.isArray(transcript.words)||typeof transcript.text!=='string')throw Error('The saved transcript artifact failed validation.');
-        activeTranscript={id:current.result_asset_id,...transcript};
-        $('transcriptEditor').value=transcript.text;
-        $('saveTranscript').disabled=false;$('alignTranscript').disabled=true;
-        $('alignTranscript').title='Scribe already returned native word-level timestamps; forced alignment is a separate capability not yet enabled.';
-        $('downloadTranscriptVtt').disabled=!(transcript.words||[]).length;
-        $('downloadTranscriptSrt').disabled=!(transcript.words||[]).length;
-        renderTranscriptWords(transcript.words);
-        project.generatedAssets=project.generatedAssets||[];
-        project.generatedAssets.push({id:current.result_asset_id,kind:'transcript',fileName:'rebirth-transcript.json',mimeType:'application/json'});
-        const manifestSaved=await saveCloudProject();
-        status.textContent='Scribe transcription saved with '+transcript.words.filter(w=>w.type==='word').length+' word timing records. Language: '+(transcript.language_code||'not detected')+'. '+(manifestSaved?'Transcript linked to this project.':'Transcript is stored privately; project manifest link needs a retry.');
-        await loadProviderJobs();
-    }catch(error){status.textContent='Transcription unavailable: '+error.message;}
-    finally{button.disabled=false;}
-};
-$('saveTranscript').onclick=async()=>{
-    if(!activeTranscript)return;
-    const button=$('saveTranscript');button.disabled=true;
-    try{
-        const updated={...activeTranscript,text:$('transcriptEditor').value};
-        const blob=new Blob([JSON.stringify(updated,null,2)],{type:'application/json'});
-        const file=new File([blob],'rebirth-transcript-edited.json',{type:'application/json'});
-        const saved=await uploadPrivateAsset(file,'transcript',project.cloudId);
-        project.generatedAssets=project.generatedAssets||[];
-        project.generatedAssets.push({id:saved.id,kind:'transcript',fileName:file.name,mimeType:'application/json'});
-        activeTranscript=updated;
-        const manifestSaved=await saveCloudProject();
-        $('transcriptionStatus').textContent=manifestSaved?'Edited transcript saved as a new private project asset.':'Edited transcript uploaded; project manifest update needs a retry.';
-    }catch(error){$('transcriptionStatus').textContent='Could not save transcript edits: '+error.message;}
-    finally{button.disabled=false;}
-};
-$('alignTranscript').onclick=()=>{
-    $('transcriptionStatus').textContent='Scribe supplied native word-level timestamps. Forced alignment of a corrected transcript is not yet implemented and is not being simulated.';
-};
-$('downloadTranscriptVtt').onclick=()=>exportTranscript('vtt');
-$('downloadTranscriptSrt').onclick=()=>exportTranscript('srt');
-
 /* AUDIO EDITOR */
 
 $('audioFiles').onchange=async e=>{
@@ -451,65 +279,37 @@ function renderTracks(){
 
     if(!audioItems.length){
         el.textContent='Import audio or record a vocal take to begin.';
-        updateTimelineUI();
         return;
     }
 
     audioItems.forEach((x,i)=>{
-        if(!Number.isFinite(Number(x.offset)))x.offset=0;
-        if(!Number.isFinite(Number(x.gain)))x.gain=1;
-        if(!Number.isFinite(Number(x.pan)))x.pan=0;
-        x.muted=!!x.muted;x.solo=!!x.solo;
         const row=document.createElement('div');
-        row.className='track audio-timeline-track';
-        row.dataset.trackIndex=String(i);
+        row.className='track';
+
         const n=document.createElement('span');
         n.className='track-name';
         n.textContent=x.name;
-        const offsetLabel=document.createElement('label');
-        offsetLabel.className='track-offset';
-        offsetLabel.textContent='Start (s)';
-        const offset=document.createElement('input');
-        offset.type='number';offset.min='0';offset.step='0.1';offset.value=String(x.offset);
-        offset.setAttribute('aria-label','Start offset for '+x.name);
-        offset.onchange=()=>{
-            x.offset=Math.max(0,Number(offset.value)||0);
-            offset.value=String(x.offset);
-            updateTimelineUI();
-            persist();
-        };
-        const lane=document.createElement('div');lane.className='audio-clip-lane';
-        const bar=document.createElement('div');bar.className='audio-clip-bar';bar.title='Audio clip position and duration';lane.append(bar);
-        const mix=document.createElement('div');mix.className='track-mix-controls';
-        const gainLabel=document.createElement('label');gainLabel.textContent='Gain';
-        const gain=document.createElement('input');gain.type='range';gain.min='0';gain.max='1.5';gain.step='0.01';gain.value=String(x.gain);gain.setAttribute('aria-label','Gain for '+x.name);
-        const gainValue=document.createElement('output');gainValue.textContent=Math.round(x.gain*100)+'%';
-        gain.oninput=()=>{x.gain=Number(gain.value);gainValue.textContent=Math.round(x.gain*100)+'%';applyTrackMix();persist();};
-        const panLabel=document.createElement('label');panLabel.textContent='Pan';
-        const pan=document.createElement('input');pan.type='range';pan.min='-1';pan.max='1';pan.step='0.01';pan.value=String(x.pan);pan.setAttribute('aria-label','Pan for '+x.name);
-        const panValue=document.createElement('output');panValue.textContent=x.pan===0?'C':(x.pan<0?'L ':'R ')+Math.round(Math.abs(x.pan)*100);
-        pan.oninput=()=>{x.pan=Number(pan.value);panValue.textContent=x.pan===0?'C':(x.pan<0?'L ':'R ')+Math.round(Math.abs(x.pan)*100);applyTrackMix();persist();};
-        const mute=document.createElement('button');mute.type='button';mute.textContent=x.muted?'Unmute':'Mute';mute.className=x.muted?'mix-toggle selected':'mix-toggle';
-        mute.setAttribute('aria-pressed',String(x.muted));mute.onclick=()=>{x.muted=!x.muted;renderTracks();applyTrackMix();persist();};
-        const solo=document.createElement('button');solo.type='button';solo.textContent=x.solo?'Unsolo':'Solo';solo.className=x.solo?'mix-toggle selected':'mix-toggle';
-        solo.setAttribute('aria-pressed',String(x.solo));solo.onclick=()=>{x.solo=!x.solo;renderTracks();applyTrackMix();persist();};
-        mix.append(gainLabel,gain,gainValue,panLabel,pan,panValue,mute,solo);
+
+        const player=document.createElement('audio');
+        player.controls=true;
+        player.src=x.url;
+        player.preload='metadata';
+
         const meta=document.createElement('small');
         meta.textContent=fmt(x.duration);
+
         const remove=document.createElement('button');
         remove.textContent='Remove';
         remove.onclick=()=>{
-            pauseTimeline();
-            if(x.player){x.player.pause();x.player.removeAttribute('src');x.sourceNode?.disconnect();x.gainNode?.disconnect();x.panNode?.disconnect();}
             audioItems.splice(i,1);
             renderTracks();
             persist();
         };
-        row.append(n,offsetLabel,offset,lane,mix,meta,remove);
+
+        row.append(n,player,meta,remove);
         el.append(row);
     });
-    updateTimelineUI();
-    renderTimelineMarkers(activeTranscript?.words||[]);
+
     persist();
 }
 
@@ -566,10 +366,6 @@ function drawAudioVisualizer(){
     context.stroke();
     context.fillStyle='#f8fafc';context.font='bold 28px system-ui';context.fillText('REBIRTH · AUDIO REACTIVE',36,54);
     context.fillStyle='#a5b4fc';context.font='18px system-ui';context.fillText('LOCAL VISUALIZER · NOT AI GENERATED',36,height-30);
-    // With captureStream(0), request a frame only after the canvas has been painted.
-    if(visualizerCanvasStream){
-        visualizerCanvasStream.getVideoTracks().forEach(track=>track.requestFrame?.());
-    }
     visualizerFrame=requestAnimationFrame(drawAudioVisualizer);
 }
 
@@ -595,14 +391,8 @@ async function startAudioVisualizer(){
         visualizerChunks=[];
         visualizerAudioDestination=visualizerContext.createMediaStreamDestination();
         visualizerSource.connect(visualizerAudioDestination);
-        visualizerCanvasStream=canvas.captureStream(0);
-        let videoTracks=visualizerCanvasStream.getVideoTracks();
-        // Safari implementations without requestFrame use normal 30 fps capture.
-        if(!videoTracks.length||typeof videoTracks[0].requestFrame!=='function'){
-            visualizerCanvasStream.getTracks().forEach(track=>track.stop());
-            visualizerCanvasStream=canvas.captureStream(30);
-            videoTracks=visualizerCanvasStream.getVideoTracks();
-        }
+        visualizerCanvasStream=canvas.captureStream(30);
+        const videoTracks=visualizerCanvasStream.getVideoTracks();
         const audioTracks=visualizerAudioDestination.stream.getAudioTracks();
         if(!videoTracks.length)throw Error('Canvas capture did not provide a video track.');
         if(!audioTracks.length)throw Error('Web Audio did not provide an audio track for the recording.');
@@ -662,116 +452,24 @@ function stopAudioVisualizer(){
 $('startAudioVisualizer').onclick=startAudioVisualizer;
 $('stopAudioVisualizer').onclick=stopAudioVisualizer;
 
-let timelinePosition=0,timelinePlaying=false,timelineRaf=0,timelineAnchorTime=0,timelineAnchorPosition=0;
-function timelineDuration(){
-    return Math.max(0,...audioItems.map(item=>(Number(item.offset)||0)+(Number(item.duration)||0)),...(activeTranscript?.words||[]).map(word=>Number(word.end)||0));
-}
-function updateTimelineUI(){
-    const duration=timelineDuration(),scrubber=$('timelineScrubber');
-    if(!scrubber)return;
-    scrubber.max=String(Math.max(0,duration));
-    scrubber.value=String(Math.min(timelinePosition,duration));
-    $('timelineTime').textContent=fmt(timelinePosition)+' / '+fmt(duration);
-    const cursor=$('timelinePlayhead');
-    if(cursor)cursor.style.left=(duration?Math.min(100,timelinePosition/duration*100):0)+'%';
-    document.querySelectorAll('.audio-timeline-track').forEach(row=>{
-        const item=audioItems[Number(row.dataset.trackIndex)];
-        const bar=row.querySelector('.audio-clip-bar');
-        if(bar&&item){bar.style.left=(duration?(item.offset||0)/duration*100:0)+'%';bar.style.width=(duration?item.duration/duration*100:0)+'%';}
-    });
-    updateTranscriptPlaybackHighlight(timelinePosition);
-}
-let lastActiveTranscriptWord=-1;
-function updateTranscriptPlaybackHighlight(position){
-    const words=activeTranscript?.words||[];
-    let active=-1;
-    for(let i=0;i<words.length;i++){
-        if(position>=Number(words[i].start)&&position<=Number(words[i].end)){active=i;break;}
+$('playAll').onclick=()=>{
+    if(!audioItems.length)return;
+    const x=audioItems[0];
+
+    if(activeAudio){
+        activeAudio.pause();
+        activeAudio=null;
     }
-    document.querySelectorAll('.transcript-word').forEach((row,index)=>row.classList.toggle('active-word',index===active));
-    if(active!==lastActiveTranscriptWord&&active>=0){
-        document.querySelector('.transcript-word.active-word')?.scrollIntoView({block:'nearest',behavior:'smooth'});
-    }
-    lastActiveTranscriptWord=active;
-}
-function renderTimelineMarkers(words){
-    const layer=$('timelineMarkers');if(!layer)return;layer.replaceChildren();
-    const duration=timelineDuration();if(!duration)return;
-    (words||[]).forEach((word,index)=>{
-        const marker=document.createElement('button');marker.type='button';marker.className='timeline-marker';
-        marker.style.left=Math.max(0,Math.min(100,Number(word.start)/duration*100))+'%';
-        marker.title=word.text+' · '+Number(word.start).toFixed(2)+'s';
-        marker.setAttribute('aria-label','Seek to '+word.text+' at '+Number(word.start).toFixed(2)+' seconds');
-        marker.onclick=()=>seekTimeline(Number(word.start)||0);
-        layer.append(marker);
-    });
-}
-function seekTimeline(position){
-    timelinePosition=Math.max(0,Math.min(Number(position)||0,timelineDuration()||Number(position)||0));
-    if(timelinePlaying){timelineAnchorPosition=timelinePosition;timelineAnchorTime=performance.now();syncTimelinePlayers(true);}
-    updateTimelineUI();
-}
-function ensureTrackAudioGraph(item){
-    if(!item.player){item.player=new Audio(item.url);item.player.preload='auto';}
-    if(!timelineAudioContext)timelineAudioContext=new (window.AudioContext||window.webkitAudioContext)();
-    if(!item.sourceNode){
-        item.sourceNode=timelineAudioContext.createMediaElementSource(item.player);
-        item.gainNode=timelineAudioContext.createGain();
-        item.panNode=timelineAudioContext.createStereoPanner?timelineAudioContext.createStereoPanner():null;
-        item.sourceNode.connect(item.gainNode);
-        if(item.panNode){item.gainNode.connect(item.panNode);item.panNode.connect(timelineAudioContext.destination);}
-        else item.gainNode.connect(timelineAudioContext.destination);
-    }
-}
-function applyTrackMix(){
-    const hasSolo=audioItems.some(item=>item.solo);
-    audioItems.forEach(item=>{
-        if(item.gainNode)item.gainNode.gain.setTargetAtTime(item.muted||(hasSolo&&!item.solo)?0:Number(item.gain??1),timelineAudioContext.currentTime,.015);
-        if(item.panNode)item.panNode.pan.setTargetAtTime(Math.max(-1,Math.min(1,Number(item.pan)||0)),timelineAudioContext.currentTime,.015);
-    });
-}
-async function syncTimelinePlayers(forceSeek=false){
-    for(const item of audioItems){
-        ensureTrackAudioGraph(item);
-        const localTime=timelinePosition-(Number(item.offset)||0);
-        if(localTime<0||localTime>=Number(item.duration||Infinity)){
-            item.player.pause();continue;
-        }
-        if(forceSeek||Math.abs(item.player.currentTime-localTime)>.22){
-            try{item.player.currentTime=localTime;}catch{}
-        }
-        if(timelinePlaying&&item.player.paused)item.player.play().catch(error=>setStatus('audioStatus','Playback blocked: '+error.message));
-        else if(!timelinePlaying)item.player.pause();
-    }
-    applyTrackMix();
-}
-function timelineTick(){
-    if(!timelinePlaying)return;
-    timelinePosition=timelineAnchorPosition+(performance.now()-timelineAnchorTime)/1000;
-    const duration=timelineDuration();
-    if(duration&&timelinePosition>=duration){timelinePosition=duration;pauseTimeline();updateTimelineUI();setStatus('audioStatus','Playback complete');return;}
-    syncTimelinePlayers();updateTimelineUI();
-    timelineRaf=requestAnimationFrame(timelineTick);
-}
-async function playTimeline(){
-    if(!audioItems.length){setStatus('audioStatus','Import audio tracks before playback.');return;}
-    if(timelinePosition>=timelineDuration())timelinePosition=0;
-    timelinePlaying=true;timelineAnchorPosition=timelinePosition;timelineAnchorTime=performance.now();
-    try{if(!timelineAudioContext)timelineAudioContext=new (window.AudioContext||window.webkitAudioContext)();if(timelineAudioContext.state==='suspended')await timelineAudioContext.resume();}catch(error){timelinePlaying=false;setStatus('audioStatus','Audio output unavailable: '+error.message);return;}
-    await syncTimelinePlayers(true);cancelAnimationFrame(timelineRaf);timelineRaf=requestAnimationFrame(timelineTick);
-    $('playAll').textContent='Ⅱ Pause';
-    setStatus('audioStatus','Playing synchronized audio tracks');
-}
-function pauseTimeline(){
-    timelinePlaying=false;cancelAnimationFrame(timelineRaf);timelineRaf=0;
-    syncTimelinePlayers();$('playAll').textContent='▶ Play';
-}
-$('playAll').onclick=()=>timelinePlaying?pauseTimeline():playTimeline();
-$('stopAudio').onclick=()=>{
-    pauseTimeline();timelinePosition=0;syncTimelinePlayers(true);updateTimelineUI();
-    setStatus('audioStatus','Stopped at 00:00');
+
+    activeAudio=new Audio(x.url);
+    activeAudio.play();
+    setStatus('audioStatus',`Playing ${x.name} (one track preview)`);
 };
-$('timelineScrubber').oninput=e=>seekTimeline(Number(e.target.value));
+
+$('stopAudio').onclick=()=>{
+    if(activeAudio)activeAudio.pause();
+    setStatus('audioStatus','Stopped');
+};
 
 $('exportWav').onclick=async()=>{
     const x=audioItems[0];
