@@ -123,6 +123,8 @@ def _is_cancelled(factory: Any, job_id: uuid.UUID) -> bool:
 
 async def _run_adapter(job_id: uuid.UUID, adapter: Any, capability: Capability,
                        payload: dict[str, Any], factory: Any) -> str:
+    if _is_cancelled(factory, job_id):
+        return "CANCELLED"
     submitted = await adapter.submit(capability, payload)
     provider_job_id = submitted.provider_job_id
     _record_usage(factory, job_id, dict(submitted.result or {}))
