@@ -119,9 +119,6 @@ class ProviderRegistry:
             elif not has_key:
                 state = "missing_credentials"
                 message = "Provider selected but its server-side credential is missing."
-            elif provider_id == "elevenlabs" and capability == Capability.TRANSCRIPTION:
-                state = "configured_unverified"
-                message = "ElevenLabs Scribe transcription adapter is installed; live provider acceptance is still required."
             elif adapter is None:
                 state = "adapter_unavailable"
                 message = "Credentials are present, but no compatible provider adapter is installed."
