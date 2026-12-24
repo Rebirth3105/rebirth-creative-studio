@@ -83,7 +83,7 @@ function makeWav(seconds = 4, sampleRate = 44100) {
       'Transcript did not highlight the word active at the current playback position');
     await page.locator('#playAll').click();
 
-    await page.locator('[data-go="video"]').first().click();
+    await page.locator('[data-view="video"]').click();
     await page.locator('#visualizerAudio').evaluate(audio => new Promise((resolve, reject) => {
       if (Number.isFinite(audio.duration) && audio.duration > 3) return resolve();
       audio.addEventListener('loadedmetadata', resolve, { once: true });
