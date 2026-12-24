@@ -743,4 +743,31 @@ $('accountLogout').onclick=async()=>{
 
 $('saveCloudProject').onclick=saveCloudProject;
 
+$('restoreLocalBackup').onclick=()=>{
+    const backup=localStorage.getItem('rebirthStudioPreviousLocalProject');
+    if(!backup){
+        alert('No previous local manifest backup is available.');
+        return;
+    }
+    if(!confirm('Restore the previous local project manifest? The current workspace manifest will be replaced.'))return;
+    try{
+        project=JSON.parse(backup);
+        project.cloudManifestOnly=true;
+        delete project.cloudId;
+        $('lyricsText').value=project.lyrics||'';
+        $('songTitle').value=project.songTitle||'';
+        audioItems=[];
+        videoItems=[];
+        takes=[];
+        renderTracks();
+        renderVideoTracks();
+        localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
+        setStatus('saveState','Previous local manifest restored; media files remain separate');
+        renderProjectInfo();
+    }catch(error){
+        alert('The saved local backup could not be restored: '+error.message);
+    }
+};
+
+
 refreshAccount();
