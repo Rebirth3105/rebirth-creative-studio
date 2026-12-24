@@ -301,55 +301,108 @@ function exportTranscript(kind){
     downloadTranscriptFile(kind==='srt'?lines.join('\n\n')+'\n':'WEBVTT\n\n'+lines.join('\n\n')+'\n','rebirth-transcript.'+kind,kind==='srt'?'application/x-subrip':'text/vtt');
 }
 let transcriptionRequestKey=null;
-let alignmentRequestKey=null;
+let activeTranscript=null;
+async function uploadPrivateAsset(file,kind,projectId){
+    const mime=({'audio/mp3':'audio/mpeg','audio/wave':'audio/wav','audio/x-m4a':'audio/mp4'}[file.type]||file.type);
+    const intent=await studioApi('/api/assets/upload-intents',{method:'POST',body:JSON.stringify({
+        project_id:projectId,kind,content_type:mime,size_bytes:file.size,rights_confirmed:true
+    })});
+    const form=new FormData();
+    Object.entries(intent.upload.fields||{}).forEach(([key,value])=>form.append(key,value));
+    form.append('file',file,file.name);
+    const response=await fetch(intent.upload.url,{method:'POST',body:form,credentials:'omit'});
+    if(!response.ok)throw Error('Private upload failed with HTTP '+response.status+'.');
+    return await studioApi('/api/assets/'+encodeURIComponent(intent.asset_id)+'/complete',{method:'POST'});
+}
 $('runTranscription').onclick=async()=>{
     const file=$('transcriptionAudio').files[0],status=$('transcriptionStatus'),button=$('runTranscription');
     if(!file){status.textContent='Choose an audio file first.';return;}
-    if(!$('transcriptionRights').checked||!$('transcriptionProviderConsent').checked){status.textContent='Both rights confirmation and explicit ElevenLabs authorization are required.';return;}
+    if(!['audio/mpeg','audio/mp3','audio/wav','audio/x-wav','audio/mp4','audio/webm'].includes(file.type)){
+        status.textContent='Use MP3, WAV, M4A or WebM audio.';return;
+    }
+    if(!$('transcriptionRights').checked||!$('transcriptionProviderConsent').checked){
+        status.textContent='Both rights confirmation and explicit ElevenLabs authorization are required.';return;
+    }
+    button.disabled=true;
     try{
         if(!await saveCloudProject()||!project.cloudId)throw Error('Sign in and save this project to private cloud storage first.');
-        button.disabled=true;status.textContent='Uploading audio to private storage and queuing transcription…';
-        transcriptionRequestKey=transcriptionRequestKey||((globalThis.crypto&&crypto.randomUUID)?crypto.randomUUID():'transcription-'+Date.now()+'-'+Math.random().toString(36).slice(2));
-        const form=new FormData();form.append('project_id',project.cloudId);form.append('provider_processing_authorized','true');form.append('rights_confirmed','true');form.append('idempotency_key',transcriptionRequestKey);form.append('file',file,file.name);
-        const response=await fetch('/api/transcriptions',{method:'POST',headers:{'X-CSRF-Token':await transcriptCsrf()},body:form,credentials:'same-origin'});
-        const task=await response.json().catch(()=>({}));
-        if(!response.ok)throw Error(task.detail||'Could not queue transcription ('+response.status+').');
-        transcriptionRequestKey=null;
-        status.textContent='Audio securely stored. Background transcription queued…';
-        const completed=await waitForTranscriptionJob(task.job_id,status);
-        const data=await studioApi('/api/transcriptions/'+encodeURIComponent(completed.transcript_id));
-        activeTranscript=data;$('transcriptEditor').value=data.text;
-        $('saveTranscript').disabled=false;$('alignTranscript').disabled=false;
-        $('downloadTranscriptVtt').disabled=!(data.words||[]).length;$('downloadTranscriptSrt').disabled=!(data.words||[]).length;
-        renderTranscriptWords(data.words||[]);
-        status.textContent='Transcription completed and saved. '+(data.words||[]).length+' word timing records received. Language: '+(data.language_code||'not detected')+'.';
-    }catch(error){status.textContent='Transcription status: '+error.message;}
+        const duration=await new Promise((resolve,reject)=>{
+            const probe=new Audio();probe.preload='metadata';
+            probe.onloadedmetadata=()=>resolve(Number.isFinite(probe.duration)?probe.duration:0);
+            probe.onerror=()=>reject(Error('The selected audio duration could not be read.'));
+            probe.src=URL.createObjectURL(file);
+        });
+        if(!duration||duration>54000)throw Error('Audio duration must be between 0.1 seconds and 15 hours.');
+        status.textContent='Uploading source audio to your private project storage…';
+        const source=await uploadPrivateAsset(file,'source_audio',project.cloudId);
+        project.sourceAssets=project.sourceAssets||[];
+        project.sourceAssets.push({id:source.id,kind:source.kind,fileName:file.name,mimeType:source.mime_type,sizeBytes:source.size_bytes});
+        await saveCloudProject();
+        const request={project_id:project.cloudId,provider:'elevenlabs',capability:'transcription',
+            payload:{source_asset_id:source.id,duration_seconds:duration,model_id:'scribe_v3',diarize:true}};
+        status.textContent='Checking Scribe availability and calculating the configured per-minute estimate…';
+        const estimate=await studioApi('/api/jobs/estimate',{method:'POST',body:JSON.stringify(request)});
+        const approved=confirm([
+            'Send this audio to ElevenLabs Scribe for transcription?',
+            'Audio duration: '+duration.toFixed(1)+' seconds',
+            'Model: '+estimate.details.model,
+            'Word-level timestamps: enabled',
+            'Estimated cost: $'+estimate.estimated_cost_usd+' USD',
+            'The estimate uses the operator-configured per-minute rate and may differ from actual billing.'
+        ].join(String.fromCharCode(10)));
+        if(!approved){status.textContent='Cancelled before provider submission. No transcription job was created.';return;}
+        const key=(window.crypto&&window.crypto.randomUUID)?window.crypto.randomUUID():'scribe-'+Date.now()+'-'+Math.random().toString(16).slice(2);
+        const job=await studioApi('/api/jobs',{method:'POST',body:JSON.stringify({...request,confirm_cost:true,
+            confirmed_cost_usd:estimate.estimated_cost_usd,idempotency_key:key})});
+        status.textContent='Scribe job '+job.id+' queued. Waiting for provider response…';
+        let current=null;
+        for(let attempt=0;attempt<180;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,2000));
+            current=await studioApi('/api/jobs/'+encodeURIComponent(job.id));
+            status.textContent='Transcription job state: '+current.state+'.';
+            if(current.state==='COMPLETED')break;
+            if(current.state==='FAILED'||current.state==='CANCELLED')throw Error(current.error_message||('Transcription ended with '+current.state+'.'));
+        }
+        if(!current||current.state!=='COMPLETED')throw Error('Transcription is still processing. The durable job remains in provider job history.');
+        if(!current.result_asset_id)throw Error('Scribe completed without a persisted transcript asset.');
+        const signed=await studioApi('/api/assets/'+encodeURIComponent(current.result_asset_id)+'/download');
+        const response=await fetch(signed.url);
+        if(!response.ok)throw Error('The saved transcript artifact could not be retrieved.');
+        const transcript=await response.json();
+        if(!Array.isArray(transcript.words)||typeof transcript.text!=='string')throw Error('The saved transcript artifact failed validation.');
+        activeTranscript={id:current.result_asset_id,...transcript};
+        $('transcriptEditor').value=transcript.text;
+        $('saveTranscript').disabled=false;$('alignTranscript').disabled=true;
+        $('alignTranscript').title='Scribe already returned native word-level timestamps; forced alignment is a separate capability not yet enabled.';
+        $('downloadTranscriptVtt').disabled=!(transcript.words||[]).length;
+        $('downloadTranscriptSrt').disabled=!(transcript.words||[]).length;
+        renderTranscriptWords(transcript.words);
+        project.generatedAssets=project.generatedAssets||[];
+        project.generatedAssets.push({id:current.result_asset_id,kind:'transcript',fileName:'rebirth-transcript.json',mimeType:'application/json'});
+        const manifestSaved=await saveCloudProject();
+        status.textContent='Scribe transcription saved with '+transcript.words.filter(w=>w.type==='word').length+' word timing records. Language: '+(transcript.language_code||'not detected')+'. '+(manifestSaved?'Transcript linked to this project.':'Transcript is stored privately; project manifest link needs a retry.');
+        await loadProviderJobs();
+    }catch(error){status.textContent='Transcription unavailable: '+error.message;}
     finally{button.disabled=false;}
 };
 $('saveTranscript').onclick=async()=>{
     if(!activeTranscript)return;
+    const button=$('saveTranscript');button.disabled=true;
     try{
-        const data=await studioApi('/api/transcriptions/'+encodeURIComponent(activeTranscript.id),{method:'PATCH',body:JSON.stringify({text:$('transcriptEditor').value})});
-        activeTranscript=data;$('transcriptWords').textContent='Transcript saved. Re-run forced alignment to refresh word timings.';
-        $('downloadTranscriptVtt').disabled=true;$('downloadTranscriptSrt').disabled=true;
-        $('transcriptionStatus').textContent='Transcript edits saved to the project database.';
-    }catch(error){$('transcriptionStatus').textContent='Could not save transcript: '+error.message;}
-};
-$('alignTranscript').onclick=async()=>{
-    if(!activeTranscript)return;
-    const button=$('alignTranscript');button.disabled=true;
-    try{
-        $('transcriptionStatus').textContent='Queuing word-level forced alignment…';
-        alignmentRequestKey=alignmentRequestKey||((globalThis.crypto&&crypto.randomUUID)?crypto.randomUUID():'alignment-'+Date.now()+'-'+Math.random().toString(36).slice(2));
-        const task=await studioApi('/api/transcriptions/'+encodeURIComponent(activeTranscript.id)+'/align',{method:'POST',headers:{'Idempotency-Key':alignmentRequestKey}});
-        alignmentRequestKey=null;
-        const completed=await waitForTranscriptionJob(task.job_id,$('transcriptionStatus'));
-        const data=await studioApi('/api/transcriptions/'+encodeURIComponent(completed.transcript_id));
-        activeTranscript=data;renderTranscriptWords(data.words||[]);
-        $('downloadTranscriptVtt').disabled=!(data.words||[]).length;$('downloadTranscriptSrt').disabled=!(data.words||[]).length;
-        $('transcriptionStatus').textContent='Forced alignment completed and saved. '+data.words.length+' timed words; alignment loss: '+(data.alignment_loss??'not supplied')+'.';
-    }catch(error){$('transcriptionStatus').textContent='Forced alignment status: '+error.message;}
+        const updated={...activeTranscript,text:$('transcriptEditor').value};
+        const blob=new Blob([JSON.stringify(updated,null,2)],{type:'application/json'});
+        const file=new File([blob],'rebirth-transcript-edited.json',{type:'application/json'});
+        const saved=await uploadPrivateAsset(file,'transcript',project.cloudId);
+        project.generatedAssets=project.generatedAssets||[];
+        project.generatedAssets.push({id:saved.id,kind:'transcript',fileName:file.name,mimeType:'application/json'});
+        activeTranscript=updated;
+        const manifestSaved=await saveCloudProject();
+        $('transcriptionStatus').textContent=manifestSaved?'Edited transcript saved as a new private project asset.':'Edited transcript uploaded; project manifest update needs a retry.';
+    }catch(error){$('transcriptionStatus').textContent='Could not save transcript edits: '+error.message;}
     finally{button.disabled=false;}
+};
+$('alignTranscript').onclick=()=>{
+    $('transcriptionStatus').textContent='Scribe supplied native word-level timestamps. Forced alignment of a corrected transcript is not yet implemented and is not being simulated.';
 };
 $('downloadTranscriptVtt').onclick=()=>exportTranscript('vtt');
 $('downloadTranscriptSrt').onclick=()=>exportTranscript('srt');
