@@ -52,3 +52,42 @@ def enqueue_provider_job(job_id: str, redis_url: str | None = None) -> str:
         failure_ttl=7 * 24 * 60 * 60,
     )
     return rq_id
+
+
+TRANSCRIPTION_QUEUE_NAME = "rebirth-transcription-jobs"
+TRANSCRIPTION_JOB_TIMEOUT_SECONDS = 20 * 60
+
+
+def make_transcription_queue_job_id(job_id: str) -> str:
+    try:
+        normalized = str(uuid.UUID(str(job_id)))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError("Transcription job ID must be a UUID.") from exc
+    return f"rebirth-transcription-{normalized}"
+
+
+def enqueue_transcription_job(job_id: str, redis_url: str | None = None) -> str:
+    from redis import Redis
+    from rq import Queue
+
+    connection = Redis.from_url(
+        require_redis_url(redis_url),
+        socket_connect_timeout=5,
+        socket_timeout=10,
+        health_check_interval=30,
+    )
+    queue = Queue(
+        TRANSCRIPTION_QUEUE_NAME,
+        connection=connection,
+        default_timeout=TRANSCRIPTION_JOB_TIMEOUT_SECONDS,
+    )
+    rq_id = make_transcription_queue_job_id(job_id)
+    queue.enqueue(
+        "transcription_worker.process_transcription_job",
+        str(uuid.UUID(str(job_id))),
+        job_id=rq_id,
+        job_timeout=TRANSCRIPTION_JOB_TIMEOUT_SECONDS,
+        result_ttl=24 * 60 * 60,
+        failure_ttl=7 * 24 * 60 * 60,
+    )
+    return rq_id
