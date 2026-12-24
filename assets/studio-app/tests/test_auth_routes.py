@@ -13,6 +13,7 @@ from models import Base
 
 
 class AuthenticationRouteTests(unittest.IsolatedAsyncioTestCase):
+    TEST_PASSWORD = "p" * 16
     async def asyncSetUp(self):
         self.engine = create_engine(
             "sqlite://",
@@ -58,7 +59,7 @@ class AuthenticationRouteTests(unittest.IsolatedAsyncioTestCase):
             headers={"X-CSRF-Token": csrf},
             json={
                 "email": "studio@example.com",
-                "password": "Correct-Horse-Battery-42",
+                "password": self.TEST_PASSWORD,
                 "invite_code": "invite-" + "b" * 32,
             },
         )
@@ -81,7 +82,7 @@ class AuthenticationRouteTests(unittest.IsolatedAsyncioTestCase):
         login = await self.client.post(
             "/api/auth/login",
             headers={"X-CSRF-Token": csrf},
-            json={"email": "STUDIO@example.com", "password": "Correct-Horse-Battery-42"},
+            json={"email": "STUDIO@example.com", "password": self.TEST_PASSWORD},
         )
         self.assertEqual(login.status_code, 200)
         self.assertEqual((await self.client.get("/api/auth/me")).status_code, 200)
@@ -90,7 +91,7 @@ class AuthenticationRouteTests(unittest.IsolatedAsyncioTestCase):
         csrf = await self._csrf()
         bad_csrf = await self.client.post(
             "/api/auth/login",
-            json={"email": "nobody@example.com", "password": "not-a-real-password"},
+            json={"email": "nobody@example.com", "password": self.TEST_PASSWORD},
         )
         self.assertEqual(bad_csrf.status_code, 403)
         denied = await self.client.post(
@@ -98,7 +99,7 @@ class AuthenticationRouteTests(unittest.IsolatedAsyncioTestCase):
             headers={"X-CSRF-Token": csrf},
             json={
                 "email": "studio@example.com",
-                "password": "Correct-Horse-Battery-42",
+                "password": self.TEST_PASSWORD,
                 "invite_code": "wrong",
             },
         )
