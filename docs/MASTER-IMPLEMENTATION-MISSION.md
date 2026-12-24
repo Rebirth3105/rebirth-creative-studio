@@ -38,21 +38,21 @@ This document is the single acceptance contract for the platform audit and imple
 
 The recording path connects the source media element directly to the MediaStreamDestination, while the analyser remains responsible for visualization and normal playback. Runtime checks reject missing or non-live audio/video tracks. The timeline uses the actual recorded duration, not the full source duration.
 
-**GitHub Actions run 51623611432, browser-visualizer job 159565278087 — PASS, two consecutive captures.** Chromium recorded a WebM from the selected audio source, previewed it, downloaded it, decoded it with FFmpeg, and inspected stream metadata with ffprobe.
+**GitHub Actions run 51623795735, browser-visualizer job 159565902922 — PASS, two consecutive captures after the stop-order correction.** Chromium recorded a WebM from the selected audio source, previewed it, downloaded it, decoded it with FFmpeg, and inspected stream metadata with ffprobe.
 
 | Measurement | Capture 1 | Capture 2 |
 |---|---:|---:|
 | Source audio duration | 4.00 s | 4.00 s |
-| Decoded audio duration | 1.86 s | 1.86 s |
-| Decoded video duration | 1.833 s | 1.833 s |
-| Audio RMS (16 kHz mono PCM) | 6,919.66 | 6,943.13 |
-| Audio peak (16-bit PCM) | 10,091 | 10,053 |
-| WebM size | 352,555 bytes | 351,634 bytes |
-| Browser playback advance | 0.412 s | 0.410 s |
+| Decoded audio duration | 1.80 s | 1.86 s |
+| Decoded video duration | 1.833 s | 1.867 s |
+| Audio RMS (16 kHz mono PCM) | 6,954.33 | 6,959.20 |
+| Audio peak (16-bit PCM) | 10,091 | 10,091 |
+| WebM size | 349,999 bytes | 358,907 bytes |
+| Browser playback advance | 0.412 s | 0.411 s |
 | Streams | VP9 video + Opus audio | VP9 video + Opus audio |
 | Browser runtime errors | 0 | 0 |
 
-Both recordings passed non-silence (RMS > 100), clipping guard (peak < 32,760), decodability, timeline insertion, and A/V duration drift (≤ 0.75 s). Audio/video duration difference was about 0.027 s. FFmpeg emitted Opus packet-header warnings but decoded PCM successfully; both attempts passed all assertions.
+Both recordings passed non-silence (RMS > 100), clipping guard (peak < 32,760), decodability, timeline insertion, and A/V duration drift (≤ 0.75 s). Audio/video duration difference was about 0.033 s and 0.007 s. FFmpeg emitted an Opus packet-header warning at end-of-stream but decoded PCM successfully and exited successfully; this matches a documented spurious EOF parser warning fixed upstream in FFmpeg commit 618fc15e (https://mail-archive.com/ffmpeg-cvslog%40ffmpeg.org/msg68767.html). Both attempts passed all assertions.
 
 **Scope:** automated Chromium/FFmpeg evidence establishes audible-level decoded PCM and Chromium playback. It does not establish playback on iOS Safari, every third-party player, microphone devices, or production object storage. Those remain acceptance checks. The visualizer is VERIFIED in Chromium CI, not universally production-certified.
 
