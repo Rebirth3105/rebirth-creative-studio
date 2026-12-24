@@ -1,10 +1,17 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from starlette.background import BackgroundTask
 import os
+import logging
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pathlib import Path
+from provider_adapters import build_provider_registry
+from auth_routes import router as auth_router, get_current_user, require_csrf, _rate_limit
+from projects import router as projects_router
+from jobs import router as jobs_router
+from assets import router as assets_router
+from startup_config import validate_startup_configuration
 import tempfile
 import subprocess
 import shutil
@@ -13,6 +20,12 @@ import re
 ROOT = Path(__file__).parent
 
 app = FastAPI(title="REBIRTH Creative Studio")
+
+
+@app.on_event("startup")
+async def validate_runtime_configuration():
+    for warning in validate_startup_configuration():
+        logging.getLogger("rebirth.config").warning(warning)
 
 app.mount(
     "/static",
@@ -38,6 +51,16 @@ def health():
         "status": "ok",
         "ffmpeg_available": bool(ffmpeg)
     }
+
+
+
+
+# ---------------- SAFE PROVIDER CAPABILITY STATUS ----------------
+
+@app.get("/api/capabilities")
+def provider_capabilities():
+    """Expose provider configuration state without exposing credentials."""
+    return {"capabilities": build_provider_registry().status()}
 
 
 # ---------------- FREE LYRICS GENERATOR ----------------
@@ -192,7 +215,13 @@ Forever in our hearts.
 # ---------------- VIDEO RENDERING ----------------
 
 @app.post("/api/render-video")
-async def render_video(files: list[UploadFile] = File(...)):
+async def render_video(
+    request: Request,
+    files: list[UploadFile] = File(...),
+    user=Depends(get_current_user),
+):
+    require_csrf(request)
+    _rate_limit(request, "ffmpeg-render", limit=3, window=3600)
 
     if not shutil.which("ffmpeg"):
         raise HTTPException(
@@ -215,6 +244,7 @@ async def render_video(files: list[UploadFile] = File(...)):
     with tempfile.TemporaryDirectory(prefix="rebirth-") as tmp:
 
         paths = []
+        total_upload_size = 0
 
         for i, upload in enumerate(files):
 
@@ -245,6 +275,12 @@ async def render_video(files: list[UploadFile] = File(...)):
                             break
 
                         size += len(chunk)
+                        total_upload_size += len(chunk)
+                        if total_upload_size > 500 * 1024 * 1024:
+                            raise HTTPException(
+                                413,
+                                "Total upload size must be 500 MB or smaller."
+                            )
                         if size > 250 * 1024 * 1024:
                             raise HTTPException(
                                 413,
@@ -291,11 +327,15 @@ async def render_video(files: list[UploadFile] = File(...)):
                 str(out)
             ]
 
-            result = subprocess.run(
-                command,
-                capture_output=True,
-                text=True
-            )
+            try:
+                result = subprocess.run(
+                    command,
+                    capture_output=True,
+                    text=True,
+                    timeout=600
+                )
+            except subprocess.TimeoutExpired:
+                raise HTTPException(504, "Video normalization exceeded the 10-minute processing limit.")
 
             if result.returncode:
                 raise HTTPException(
@@ -316,25 +356,29 @@ async def render_video(files: list[UploadFile] = File(...)):
             encoding="utf-8"
         )
 
-        result = subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                str(listing),
-                "-c",
-                "copy",
-                "-movflags",
-                "+faststart",
-                str(output)
-            ],
-            capture_output=True,
-            text=True
-        )
+        try:
+            result = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    str(listing),
+                    "-c",
+                    "copy",
+                    "-movflags",
+                    "+faststart",
+                    str(output)
+                ],
+                capture_output=True,
+                text=True,
+                timeout=600
+            )
+        except subprocess.TimeoutExpired:
+            raise HTTPException(504, "Video concatenation exceeded the 10-minute processing limit.")
 
         if result.returncode:
             raise HTTPException(

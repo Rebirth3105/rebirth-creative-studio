@@ -1,28 +1,79 @@
 # REBIRTH CREATIVE STUDIO 2.0
 
-This release updates the creative-production assistant and includes a companion, self-hosted browser studio in `assets/studio-app/`.
+REBIRTH CREATIVE STUDIO is an existing FastAPI/browser creative studio. The current main branch is deployed at https://rebirth-creative-studio.onrender.com/. The production app has not been changed by the feature branch or its draft pull request.
 
-## What works in the companion studio
-- Real human microphone capture through the browser's `getUserMedia` + `MediaRecorder` APIs. It records the user's microphone; it does not synthesize or replace the voice.
-- Import and playback of audio/video files, simple multitrack arrangement, clip positioning, browser audio preview, basic WAV export, and a video preview/timeline.
-- Save/load a project manifest and track metadata in browser local storage; download the project JSON and original media separately.
-- Optional FastAPI + FFmpeg backend for real MP4 render jobs from uploaded clips.
-- Responsive interface for mobile and desktop browsers.
+## Existing studio functionality
 
-## Honest boundaries
-This package is a source bundle, not a hosted cloud studio. The plugin system available for this account supports instruction-based skills but does not provide a Sites-hosted interactive app or a deployed media backend here. To use the studio UI, run the companion app locally or deploy it to hosting you control. Microphone access requires HTTPS or localhost and user permission. Mobile Safari support varies by codec and memory. Browser recording output format is browser-dependent; WAV export is available for decoded audio buffers. Video export requires the optional backend and FFmpeg installed on the server.
+- Real human microphone capture through browser getUserMedia and MediaRecorder APIs.
+- Browser-local audio/video import, preview, basic arrangement, and project JSON backup/import.
+- Local deterministic English lyrics template generation; this is not an AI model.
+- Browser WAV export for decoded audio buffers, with current limitations.
+- Optional FastAPI + FFmpeg MP4 concatenation endpoint. It runs synchronously in the web request.
 
-AI music generation is not bundled as a functioning model. A real MusicGen/AudioCraft or other compatible model service must be installed separately, with suitable compute and license review. AI video requires a separate compatible video model. No generation controls are presented as working until a model endpoint is configured. Text-to-speech is not singing and is not used for vocal recording.
+## Feature branch implementation
+
+The draft feature branch adds production-oriented foundations while preserving the existing application:
+
+- Server-side adapters for OpenAI Responses structured lyrics, ElevenLabs Music instrumental/full-song generation, and Runway PixVerse V7 text-to-video.
+- Invite-only authentication with Argon2 passwords, revocable HttpOnly sessions, CSRF protection, and a My Projects sign-in panel with project version and provider job history.
+- PostgreSQL schema/migration, owner-filtered versioned project-manifest CRUD, local JSON import, and restore-as-new-version.
+- Authenticated provider-job estimate/submit/status/cancel APIs with server-side price calculation, explicit cost confirmation, rolling budgets, active-job limits, and idempotency.
+- Redis/RQ worker foundation, private S3-compatible storage, owner-protected generated-asset metadata and short-lived signed downloads.
+- Provider research, environment placeholders, architecture documentation, and automated tests.
+
+These are implementation foundations, not production proof. No real provider generation, paid API request, database migration, Render deployment, or persistent media acceptance test has been run.
+
+## Honest capability boundaries
+
+- OpenAI generates structured lyrics; it does not generate music or singing.
+- ElevenLabs Music supports instrumental and complete lyric-led song output through the adapter. The returned result is a mixed song, not isolated vocal stems. Singing quality and lyric intelligibility have not been verified with a real provider response.
+- Runway PixVerse V7 supports the implemented asynchronous text-to-video adapter. No real generated video has been tested in this environment.
+- Speech synthesis is not used as a substitute for melodic singing.
+- No isolated singing-vocal adapter, native multitrack stems, source separation, speech synthesis, image-to-video, audio-to-video, transcription/alignment, full DSP mixing/mastering, or verified MP3 export is implemented.
+- Cloud project saves currently persist project manifests and lyrics only. Original audio/video media remains local; authenticated upload and consent endpoints are not implemented.
+- Lyrics Studio and Video Editor now include cost-confirmed controls for real AI lyrics, instrumental/full-song generation, and Runway text-to-video jobs. They remain unavailable until provider credentials, pricing, database, Redis, and private S3 are configured.
+- The existing FFmpeg render remains synchronous and is not yet a durable background render job.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md), [provider research and licensing notes](docs/PROVIDER-RESEARCH.md), [authentication and API configuration](docs/AUTHENTICATION.md), and [server-side environment placeholders](assets/studio-app/.env.example).
 
 ## Run locally
-1. Install Python 3.10+ and FFmpeg.
-2. `cd assets/studio-app`
-3. `python -m venv .venv && source .venv/bin/activate` (Windows: `.venv\\Scripts\\activate`)
-4. `pip install -r requirements.txt`
-5. `uvicorn server:app --host 127.0.0.1 --port 8000`
+
+1. Install Python 3.11+ and FFmpeg.
+2. Change to `assets/studio-app`.
+3. Create and activate a virtual environment.
+4. Install dependencies with `pip install -r requirements.txt`.
+5. Start with `uvicorn server:app --host 127.0.0.1 --port 8000`.
 6. Open `http://127.0.0.1:8000` and allow microphone access.
 
-Keep the browser tab open while recording. Use headphones to avoid feedback. For important sessions, save downloaded source recordings and project JSON in more than one location.
+The existing browser-only workflows can run without PostgreSQL, Redis, or provider keys. Cloud authentication/projects, provider jobs, and persistent generated media require their server-side services.
 
-## Deploying for phone/computer access
-Deploy the FastAPI app behind HTTPS on a server you control. Configure storage limits, authentication, upload validation, retention/deletion policy, rate limits, and a background job queue before exposing it publicly. Do not expose model/API secrets in browser JavaScript.
+## Provider and cloud configuration
+
+The feature branch requires PostgreSQL, Redis, a private S3-compatible bucket, and provider credentials before cloud generation can be enabled. Set server-side values from `assets/studio-app/.env.example`; do not place secrets in browser JavaScript or commit credentials.
+
+- Set `DATABASE_URL`, then review and apply the Alembic migration against staging before production.
+- Set `AUTH_SECRET_KEY`, `APP_BASE_URL`, and `REGISTRATION_INVITE_CODE` for invite-only account creation.
+- Set `REDIS_URL` and deploy a separate Render Background Worker:
+  `rq worker --url "$REDIS_URL" rebirth-provider-jobs`.
+- Configure private S3 endpoint, region, bucket, and least-privilege credentials.
+- Configure provider-specific API keys, model IDs, and current pricing inputs.
+- Set `AI_USER_DAILY_BUDGET_USD`; optional global budget and active-job limit are also available.
+- Confirm provider licensing, commercial-use rights, data retention, and attribution requirements for the exact account plan.
+
+Do not enable paid generation until the user sees and confirms the server-calculated estimate. OpenAI and ElevenLabs estimates require operator-supplied pricing rates; Runway uses its documented credit schedule. These are estimates, not guaranteed final vendor charges.
+
+## Tests
+
+From `assets/studio-app/`:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The CI workflow also compiles application modules, validates the Alembic migration in offline PostgreSQL mode, checks browser JavaScript syntax, runs Gitleaks, and runs CodeQL on the pull request. Unit/integration tests use test doubles for external providers; they do not prove genuine provider output.
+
+## Deployment and release status
+
+The feature branch is draft-only and has not been merged or deployed. The existing Render web service is unchanged. The repository has no Render infrastructure manifest. A production rollout requires separate staging validation of PostgreSQL, Redis, S3, the background worker, provider credentials, budget controls, backups, and real media acceptance tests.
+
+Do not describe the platform as production-ready until genuine generated audio/video can be decoded and played, user-owned media survives a restart, per-user access controls are tested against a live database, and the deployed Render service has passed the end-to-end acceptance journeys.
