@@ -43,8 +43,9 @@ Speech synthesis, singing vocals, instrumental generation, full-song generation,
 | Private S3 storage service | PARTIAL | Presigned upload/download and key validation implemented; no bucket provisioned or authenticated endpoint |
 | Relational schema | PARTIAL | SQLAlchemy models and Alembic migration committed; no live DB provisioned or API integration |
 | Persistent projects/media | NOT IMPLEMENTED | localStorage and ephemeral browser/server files only |
-| Accounts and asset isolation | NOT IMPLEMENTED | No authentication or ownership model |
-| Durable background jobs | NOT IMPLEMENTED | Current render runs in HTTP request |
+| Authentication and sessions | PARTIAL | Invite-only Argon2/JWT sessions, DB revocation and CSRF routes; no sign-in UI, email verification or password reset |
+| Asset/project ownership enforcement | NOT IMPLEMENTED | No authenticated project, asset, or job APIs yet |
+| FFmpeg render backgrounding | NOT IMPLEMENTED | Existing render endpoint remains synchronous; provider jobs have a separate RQ worker foundation |
 | Production deployment verification | UNVERIFIED | Must be checked in the hosting dashboard and with live media tests |
 
 ## Provider environment variables
