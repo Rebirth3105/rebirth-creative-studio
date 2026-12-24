@@ -9,7 +9,7 @@
 - Optional video export uploads clips to the web process and uses FFmpeg synchronously.
 - Lyrics generation is a deterministic local English template, not an AI model.
 - Microphone capture uses the browser MediaRecorder API and records the user's actual microphone.
-- There is no application authentication, user authorization, configured object-storage bucket, background worker, Redis queue, or configured AI provider. PostgreSQL ORM models/migration and a private S3-compatible presigned-storage service now exist, but no database or bucket is provisioned and no media endpoint uses them yet.
+- There is no application authentication, user authorization, configured object-storage bucket, configured Redis service, or configured AI provider adapter. PostgreSQL ORM models/migration, private S3 presigned-storage service, and Redis/RQ queue/worker code now exist, but no database, bucket, or Redis service is provisioned and no authenticated endpoint creates jobs or uploads.
 
 ## Provider integration boundary
 
@@ -34,6 +34,7 @@ Singing vocals, speech synthesis, instrumental generation, full-song generation,
 | FFmpeg MP4 concatenation | PARTIAL | Synchronous request; requires server FFmpeg |
 | Text-to-video / image-to-video | NOT IMPLEMENTED | No video provider |
 | Audio-to-video / lip sync | NOT IMPLEMENTED | No provider, consent workflow, or synchronization pipeline |
+| Durable queue/worker | PARTIAL | Redis/RQ queue and worker state transitions implemented; no Redis provisioned or provider adapter registered |
 | Private S3 storage service | PARTIAL | Presigned upload/download and key validation implemented; no bucket provisioned or authenticated endpoint |
 | Relational schema | PARTIAL | SQLAlchemy models and Alembic migration committed; no live DB provisioned or API integration |
 | Persistent projects/media | NOT IMPLEMENTED | localStorage and ephemeral browser/server files only |
@@ -48,6 +49,10 @@ See `assets/studio-app/.env.example` for placeholders. Secrets belong only in se
 ## Deployment constraints
 
 The current Dockerfile provides one web process and FFmpeg. It does not provision PostgreSQL, Redis, object storage, GPU inference, or a worker service. Render's local filesystem must not be treated as durable project storage. Database, bucket, queue, worker, and provider resources require separate provisioning and explicit cost approval.
+
+## Background job status
+
+`queueing.py` enqueues already-persisted provider job IDs into the durable Redis/RQ queue `rebirth-provider-jobs`. `worker.py` validates provider/capability configuration, performs a live adapter health check, records the provider task ID before polling, updates only provider-reported progress, and persists terminal states. RQ job timeout is two hours. No provider adapter is registered in this branch, so real generation jobs are intentionally rejected as unavailable. Configure `REDIS_URL` and deploy a separate Render background worker with `rq worker --url "$REDIS_URL" rebirth-provider-jobs` only after database and provider adapters are ready.
 
 ## Object storage status
 
