@@ -338,6 +338,16 @@ $('runTranscription').onclick=async()=>{
         project.sourceAssets=project.sourceAssets||[];
         project.sourceAssets.push({id:source.id,kind:source.kind,fileName:file.name,mimeType:source.mime_type,sizeBytes:source.size_bytes});
         await saveCloudProject();
+        const policyResponse=await studioApi('/api/assets/consent-policies?purpose=speech_to_text');
+        const policy=(policyResponse.providers||[]).find(item=>item.provider==='elevenlabs');
+        if(!policy)throw Error(policyResponse.message||'No reviewed ElevenLabs transcription disclosure is configured.');
+        const disclosureAccepted=confirm(policy.consent_text+'\\n\\nContinue only if you agree to this exact provider, asset purpose and retention policy.');
+        if(!disclosureAccepted){status.textContent='Cancelled before external processing authorization.';return;}
+        await studioApi('/api/assets/consents',{method:'POST',body:JSON.stringify({
+            asset_id:source.id,provider:'elevenlabs',purpose:'speech_to_text',
+            consent_text_version:policy.consent_text_version,
+            rights_confirmed:true,authorize_external_processing:true
+        })});
         const request={project_id:project.cloudId,provider:'elevenlabs',capability:'transcription',
             payload:{source_asset_id:source.id,duration_seconds:duration,model_id:'scribe_v3',diarize:true}};
         status.textContent='Checking Scribe availability and calculating the configured per-minute estimate…';
