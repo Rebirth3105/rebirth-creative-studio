@@ -82,7 +82,7 @@ async def _estimate(body: JobEstimateRequest, user: User, db: Session):
         requested_capability = Capability(body.capability)
     except ValueError:
         raise HTTPException(422, "Unsupported provider capability.")
-    if requested_capability == Capability.AUDIO_TO_VIDEO:
+    if requested_capability in {Capability.AUDIO_TO_VIDEO, Capability.TRANSCRIPTION}:
         source_asset_id = body.payload.get("source_asset_id")
         if not isinstance(source_asset_id, str):
             raise HTTPException(422, "Audio-to-video requires a persisted source_asset_id.")
@@ -95,6 +95,12 @@ async def _estimate(body: JobEstimateRequest, user: User, db: Session):
         ).first()
         if source_asset is None or source_asset.project_id != project.id:
             raise HTTPException(404, "Audio source asset not found in this project.")
+        if requested_capability == Capability.TRANSCRIPTION and (
+            source_asset.status != "READY"
+            or source_asset.kind not in {"source_audio", "recording", "mix", "vocal", "instrumental", "stem"}
+            or source_asset.mime_type not in {"audio/mpeg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/webm"}
+        ):
+            raise HTTPException(422, "Transcription requires a verified, supported audio asset in this project.")
         # This check runs on the server for both estimates and submissions. A
         # browser checkbox or a consent for another provider/asset/purpose is
         # never sufficient authorization.
@@ -176,7 +182,7 @@ def _check_budget(owner_id: uuid.UUID, amount: Decimal, db: Session) -> None:
 
 
 def _ensure_media_storage(capability: Capability) -> None:
-    if capability not in {Capability.INSTRUMENTAL, Capability.FULL_SONG, Capability.TEXT_TO_VIDEO, Capability.SPEECH}:
+    if capability not in {Capability.INSTRUMENTAL, Capability.FULL_SONG, Capability.TEXT_TO_VIDEO, Capability.SPEECH, Capability.TRANSCRIPTION}:
         return
     raw_quota = os.getenv("MAX_USER_STORAGE_BYTES", "").strip()
     if not raw_quota:
@@ -201,6 +207,11 @@ def _storage_reservation(capability: Capability, payload: dict[str, Any]) -> int
         if duration_ms <= 0:
             raise HTTPException(422, "A valid output duration is required for storage reservation.")
         return min(500 * 1024 * 1024, 2 * 1024 * 1024 + duration_ms * 64)
+    if capability == Capability.TRANSCRIPTION:
+        duration = payload.get("duration_seconds")
+        if not isinstance(duration, (int, float)) or not 0.1 <= float(duration) <= 54000:
+            raise HTTPException(422, "A source duration estimate between 0.1 seconds and 15 hours is required.")
+        return min(20 * 1024 * 1024, 1024 * 1024 + int(float(duration) * 2048))
     if capability == Capability.SPEECH:
         text = str(payload.get("text") or "")
         if not text:
