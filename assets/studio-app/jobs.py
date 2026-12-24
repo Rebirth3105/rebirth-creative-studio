@@ -1,0 +1,223 @@
+"""Authenticated provider job estimate, submission, status, and cancellation API."""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from auth_routes import get_auth_db, get_current_user, require_csrf
+from models import Project, ProviderJob as ProviderJobRecord, User
+from pricing import estimate_job_cost
+from provider_adapters import build_provider_registry
+from providers import Capability
+from queueing import enqueue_provider_job
+
+
+router = APIRouter(prefix="/api/jobs", tags=["provider-jobs"])
+TERMINAL_STATES = {"COMPLETED", "FAILED", "CANCELLED"}
+
+
+class JobEstimateRequest(BaseModel):
+    project_id: str
+    provider: str = Field(min_length=1, max_length=100)
+    capability: str = Field(min_length=1, max_length=80)
+    payload: dict[str, Any]
+
+
+class JobCreateRequest(JobEstimateRequest):
+    confirm_cost: bool
+    confirmed_cost_usd: Decimal
+    idempotency_key: str | None = Field(default=None, max_length=160)
+
+
+def _owned_project(project_id: str, user: User, db: Session) -> Project:
+    try:
+        parsed_id = uuid.UUID(project_id)
+    except ValueError:
+        raise HTTPException(404, "Project not found.")
+    project = db.query(Project).filter(
+        Project.id == parsed_id, Project.owner_id == user.id
+    ).first()
+    if project is None:
+        raise HTTPException(404, "Project not found.")
+    return project
+
+
+def _prepare(provider: str, capability_value: str, payload: dict[str, Any]):
+    try:
+        capability = Capability(capability_value)
+    except ValueError:
+        raise HTTPException(422, "Unsupported provider capability.")
+    if any(key.startswith("_") for key in payload):
+        raise HTTPException(422, "Reserved provider payload fields are not accepted.")
+    try:
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        raise HTTPException(422, "Provider payload must be valid JSON.")
+    if len(encoded) > 64 * 1024:
+        raise HTTPException(413, "Provider request payload exceeds 64 KiB.")
+    registry = build_provider_registry()
+    adapter = registry.get_adapter(provider)
+    if adapter is None or capability not in adapter.capabilities:
+        raise HTTPException(409, "No compatible real provider adapter is configured for this capability.")
+    status = next((item for item in registry.status() if item["capability"] == capability.value), None)
+    if not status or status["provider"] != provider or status["state"] != "configured_unverified":
+        raise HTTPException(409, "The configured provider credential or adapter is unavailable.")
+    return capability, adapter
+
+
+async def _estimate(body: JobEstimateRequest, user: User, db: Session):
+    _owned_project(body.project_id, user, db)
+    capability, adapter = _prepare(body.provider, body.capability, body.payload)
+    try:
+        health = await adapter.health_check()
+    except Exception:
+        health = None
+    if health is None or not health.healthy:
+        raise HTTPException(503, "Provider health check failed; no job was submitted.")
+    try:
+        amount, details = estimate_job_cost(body.provider, capability, body.payload)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(409, str(exc))
+    return capability, amount, details
+
+
+def _safe_result(row: ProviderJobRecord) -> dict[str, Any]:
+    result = dict(row.result_json or {})
+    result.pop("storage_key", None)
+    return {
+        "id": str(row.id),
+        "project_id": str(row.project_id) if row.project_id else None,
+        "provider": row.provider,
+        "capability": row.capability,
+        "state": row.state,
+        "progress": float(row.progress) if row.progress is not None else None,
+        "estimated_cost_usd": str(row.estimated_cost) if row.estimated_cost is not None else None,
+        "actual_cost_usd": str(row.actual_cost) if row.actual_cost is not None else None,
+        "provider_job_id": row.provider_job_id,
+        "result_asset_id": str(row.result_asset_id) if row.result_asset_id else None,
+        "result": result,
+        "error_code": row.error_code,
+        "error_message": row.error_message,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+@router.post("/estimate")
+async def estimate_job(body: JobEstimateRequest, user: User = Depends(get_current_user),
+                       db: Session = Depends(get_auth_db)):
+    capability, amount, details = await _estimate(body, user, db)
+    return {
+        "provider": body.provider,
+        "capability": capability.value,
+        "estimated_cost_usd": str(amount),
+        "currency": "USD",
+        "details": details,
+        "requires_explicit_confirmation": True,
+    }
+
+
+@router.post("")
+async def create_job(body: JobCreateRequest, request: Request,
+                     user: User = Depends(get_current_user), db: Session = Depends(get_auth_db)):
+    require_csrf(request)
+    if not body.confirm_cost:
+        raise HTTPException(400, "Explicit cost confirmation is required.")
+    project = _owned_project(body.project_id, user, db)
+    capability, amount, details = await _estimate(body, user, db)
+    confirmed = body.confirmed_cost_usd.quantize(Decimal("0.0001"))
+    if confirmed != amount:
+        raise HTTPException(409, "The confirmed estimate differs from the current server estimate. Request a new estimate.")
+    if body.idempotency_key:
+        existing = db.query(ProviderJobRecord).filter(
+            ProviderJobRecord.owner_id == user.id,
+            ProviderJobRecord.idempotency_key == body.idempotency_key,
+        ).first()
+        if existing:
+            if (
+                existing.project_id != project.id
+                or existing.provider != body.provider
+                or existing.capability != capability.value
+                or existing.request_json != body.payload
+            ):
+                raise HTTPException(409, "Idempotency key was already used for a different request.")
+            return _safe_result(existing)
+
+    job = ProviderJobRecord(
+        owner_id=user.id,
+        project_id=project.id,
+        provider=body.provider,
+        capability=capability.value,
+        state="QUEUED",
+        idempotency_key=body.idempotency_key or str(uuid.uuid4()),
+        request_json=body.payload,
+        estimated_cost=amount,
+        cost_approved_at=datetime.now(timezone.utc),
+        result_json={"cost_estimate": details},
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    try:
+        enqueue_provider_job(str(job.id))
+    except Exception:
+        job.state = "FAILED"
+        job.error_code = "queue_unavailable"
+        job.error_message = "Background job queue is unavailable; no provider request was submitted."
+        db.commit()
+        raise HTTPException(503, f"Job was recorded but not queued. Job ID: {job.id}")
+    return _safe_result(job)
+
+
+@router.get("")
+def list_jobs(user: User = Depends(get_current_user), db: Session = Depends(get_auth_db)):
+    rows = db.query(ProviderJobRecord).filter(
+        ProviderJobRecord.owner_id == user.id
+    ).order_by(ProviderJobRecord.created_at.desc()).limit(100).all()
+    return {"jobs": [_safe_result(row) for row in rows]}
+
+
+@router.get("/{job_id}")
+def get_job(job_id: str, user: User = Depends(get_current_user),
+            db: Session = Depends(get_auth_db)):
+    try:
+        parsed_id = uuid.UUID(job_id)
+    except ValueError:
+        raise HTTPException(404, "Job not found.")
+    row = db.query(ProviderJobRecord).filter(
+        ProviderJobRecord.id == parsed_id, ProviderJobRecord.owner_id == user.id
+    ).first()
+    if row is None:
+        raise HTTPException(404, "Job not found.")
+    return _safe_result(row)
+
+
+@router.post("/{job_id}/cancel")
+def cancel_job(job_id: str, request: Request, user: User = Depends(get_current_user),
+               db: Session = Depends(get_auth_db)):
+    require_csrf(request)
+    try:
+        parsed_id = uuid.UUID(job_id)
+    except ValueError:
+        raise HTTPException(404, "Job not found.")
+    row = db.query(ProviderJobRecord).filter(
+        ProviderJobRecord.id == parsed_id, ProviderJobRecord.owner_id == user.id
+    ).first()
+    if row is None:
+        raise HTTPException(404, "Job not found.")
+    if row.state in TERMINAL_STATES:
+        return _safe_result(row)
+    if row.state == "RUNNING" and row.provider != "runway":
+        raise HTTPException(409, "This provider call cannot be interrupted after submission.")
+    row.state = "CANCELLED"
+    row.error_code = "cancelled_by_user"
+    row.error_message = "Cancellation requested by the project owner."
+    db.commit()
+    return _safe_result(row)
