@@ -402,6 +402,7 @@ async function startAudioVisualizer(){
             videoItems.push({name:file.name,file,url:visualizerLastUrl,duration:Number.isFinite(audio.duration)?audio.duration:0});
             project.cloudManifestOnly=false;renderVideoTracks();persist();
             $('downloadAudioVisualizer').disabled=false;
+            $('saveVisualizerCloud').disabled=false;
             $('downloadAudioVisualizer').onclick=()=>downloadBlob(blob,file.name);
             const preview=$('videoPreview');if(preview)preview.src=visualizerLastUrl;
             status.textContent='Visualizer video recorded as WebM and added to the Video Editor timeline. This is a conventional local visualization, not AI-generated footage.';
@@ -1325,6 +1326,7 @@ async function uploadImportedAudioToCloud(){
         }
         project.sourceAssets=project.sourceAssets||[];
         project.sourceAssets.push(...uploaded);
+        renderConsentAssetOptions();
         persist();
         const cloudSaved=await saveCloudProject();
         status.textContent=cloudSaved
@@ -1410,3 +1412,30 @@ $('revokeExternalMediaConsent').onclick=async()=>{
 };
 renderConsentAssetOptions();
 
+$('saveVisualizerCloud').onclick=async()=>{
+    const status=$('visualizerCloudStatus'),button=$('saveVisualizerCloud');
+    if(!visualizerLastBlob){status.textContent='Record a visualizer video before saving it.';return;}
+    if(!$('visualizerCloudRights').checked){status.textContent='Confirm your rights to store this visualizer first.';return;}
+    button.disabled=true;
+    try{
+        const saved=await saveCloudProject();
+        if(!saved||!project.cloudId)throw Error('Sign in and save this project to the cloud first.');
+        const file=new File([visualizerLastBlob],'rebirth-audio-visualizer.webm',{type:'video/webm'});
+        const intent=await studioApi('/api/assets/upload-intents',{method:'POST',body:JSON.stringify({
+            project_id:project.cloudId,kind:'generated_video',content_type:'video/webm',
+            size_bytes:file.size,rights_confirmed:true
+        })});
+        const form=new FormData();
+        Object.entries(intent.upload.fields||{}).forEach(([key,value])=>form.append(key,value));
+        form.append('file',file,file.name);
+        const response=await fetch(intent.upload.url,{method:'POST',body:form,credentials:'omit'});
+        if(!response.ok)throw Error('Private video upload failed with HTTP '+response.status+'.');
+        const verified=await studioApi('/api/assets/'+encodeURIComponent(intent.asset_id)+'/complete',{method:'POST'});
+        project.generatedAssets=project.generatedAssets||[];
+        project.generatedAssets.push({id:verified.id,kind:'audio_visualizer_video',fileName:file.name,mimeType:verified.mime_type,sizeBytes:verified.size_bytes});
+        const cloudSaved=await saveCloudProject();
+        if(!cloudSaved)throw Error('The video was uploaded and verified, but the project manifest update failed. Its asset ID is '+verified.id+'.');
+        status.textContent='Visualizer video uploaded, verified and linked to the private cloud project. It was generated locally and was not sent to an AI provider.';
+        $('visualizerCloudRights').checked=false;
+    }catch(error){status.textContent='Could not save visualizer to cloud: '+error.message;button.disabled=false;}
+};
