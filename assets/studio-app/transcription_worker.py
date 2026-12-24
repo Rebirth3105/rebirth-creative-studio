@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
@@ -86,6 +87,18 @@ def process_transcription_job(job_id: str) -> str:
             return "NOT_FOUND"
         if task.state in {"COMPLETED", "FAILED", "CANCELLED"}:
             return task.state
+        try:
+            approved_cost = Decimal(str((task.result_json or {}).get("estimated_cost_usd", "")))
+            approved_duration = float((task.result_json or {}).get("duration_seconds", 0))
+            if not approved_cost.is_finite() or approved_cost <= 0 or not 0 < approved_duration <= 15 * 60 * 60:
+                raise InvalidOperation
+        except (InvalidOperation, TypeError, ValueError):
+            task.state = "FAILED"
+            task.error_code = "cost_approval_required"
+            task.error_message = "A server-calculated cost estimate and explicit approval are required before provider processing."
+            task.completed_at = datetime.now(timezone.utc)
+            db.commit()
+            return "FAILED"
         # RQ's job ID is stable. Do not issue a second metered provider request
         # if the same task is delivered again while its first attempt is active.
         if task.state == "RUNNING":
