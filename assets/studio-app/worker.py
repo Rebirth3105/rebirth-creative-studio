@@ -287,6 +287,40 @@ def process_provider_job(job_id: str) -> str:
         payload["_owner_id"] = str(row.owner_id)
         payload["_project_id"] = str(row.project_id) if row.project_id else None
         payload["_estimated_cost"] = str(row.estimated_cost)
+        if capability == Capability.TRANSCRIPTION:
+            try:
+                source_id = uuid.UUID(str(payload.get("source_asset_id") or ""))
+            except ValueError:
+                row.state = "FAILED"
+                row.error_code = "source_asset_required"
+                row.error_message = "A valid private source audio asset is required."
+                session.commit()
+                return row.state
+            source = session.query(Asset).filter(
+                Asset.id == source_id, Asset.owner_id == row.owner_id,
+                Asset.project_id == row.project_id, Asset.status == "READY",
+            ).first()
+            if source is None or source.kind not in {"source_audio", "recording", "mix", "vocal", "instrumental", "stem"}:
+                row.state = "FAILED"
+                row.error_code = "source_asset_not_found"
+                row.error_message = "The source audio asset is not available in this project."
+                session.commit()
+                return row.state
+            payload["_source_storage_key"] = source.storage_key
+            payload["_source_audio_mime"] = source.mime_type
+            payload["_source_audio_filename"] = str((source.metadata_json or {}).get("file_name") or "source-audio")
+
+    if capability == Capability.TRANSCRIPTION:
+        try:
+            from storage import S3MediaStorage
+            source_bytes = S3MediaStorage().get_object_bytes(
+                payload.pop("_source_storage_key"), max_bytes=500 * 1024 * 1024
+            )
+            payload["_source_audio_bytes"] = source_bytes
+        except Exception:
+            _update_job(factory, parsed_id, state="FAILED", error_code="source_asset_unavailable",
+                        error_message="The verified private source audio could not be read for transcription.")
+            return "FAILED"
 
     registry = build_provider_registry()
     adapter = registry.get_adapter(provider_id)
