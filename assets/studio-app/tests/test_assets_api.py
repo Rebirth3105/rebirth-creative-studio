@@ -171,7 +171,7 @@ class AssetAccessTests(unittest.IsolatedAsyncioTestCase):
         over_quota = await self.owner.post(
             "/api/assets/upload-intents",
             headers={"X-CSRF-Token": csrf},
-            json={"project_id": self.project_id, "kind": "source_audio", "content_type": "audio/mpeg", "size_bytes": 512},
+            json={"project_id": self.project_id, "kind": "source_audio", "content_type": "audio/mpeg", "size_bytes": 512, "rights_confirmed": True},
         )
         self.assertEqual(over_quota.status_code, 413)
 
