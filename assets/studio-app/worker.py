@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 from database import build_engine, session_factory
 from models import Asset, LyricsRevision, ProviderJob as ProviderJobRecord, UsageRecord, User
-from assets import CONSENT_PURPOSE, IMAGE_CONSENT_PURPOSE, require_external_media_consent
+from assets import CONSENT_PURPOSE, IMAGE_CONSENT_PURPOSE, create_provider_source_url, require_external_media_consent
 from providers import Capability, JobState as AdapterJobState
 from provider_adapters import build_provider_registry
 
@@ -179,8 +179,8 @@ async def _submit_with_consent_lock(
                     raise ExternalMediaConsentError("Runway image-to-video requires a verified JPEG or PNG no larger than 16 MiB.")
                 # The object remains private. A short-lived signed URL is shared
                 # with Runway only after exact asset/provider/purpose consent.
-                provider_payload["_source_image_url"] = S3MediaStorage().create_download_url(
-                    asset.storage_key, expires_seconds=900,
+                provider_payload["_source_image_url"] = create_provider_source_url(
+                    asset.id, expires_seconds=900,
                 )
             submitted = await adapter.submit(capability, provider_payload)
             job.provider_job_id = submitted.provider_job_id
