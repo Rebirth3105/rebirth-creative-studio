@@ -8,7 +8,8 @@ from typing import Any, Mapping
 
 from adapters.elevenlabs_music import build_music_request
 from adapters.openai_lyrics import build_lyrics_prompt
-from adapters.runway_video import build_runway_request, estimate_runway_cost
+from adapters.runway_video import (build_runway_request, estimate_runway_cost,
+    build_runway_image_request, estimate_runway_image_cost)
 from providers import Capability
 
 
@@ -45,6 +46,17 @@ def estimate_job_cost(provider_id: str, capability: Capability,
             "model": request["model"], "credits": credits,
             "duration_seconds": request["duration"], "resolution": request["resolution"],
             "pricing_basis": "Runway Dev credit schedule",
+        }
+
+    if provider_id == "runway" and capability == Capability.IMAGE_TO_VIDEO:
+        # The signed source-image URL is injected by the worker only after
+        # exact, current image-to-video consent is rechecked.
+        request = build_runway_image_request(payload)
+        credits, base = estimate_runway_image_cost(request["duration"])
+        return base.quantize(Decimal("0.0001")), {
+            "model": request["model"], "credits": credits,
+            "duration_seconds": request["duration"],
+            "pricing_basis": "Runway Gen-4 Turbo: 5 credits/second at USD 0.01/credit",
         }
 
     if provider_id == "openai" and capability == Capability.LYRICS:
