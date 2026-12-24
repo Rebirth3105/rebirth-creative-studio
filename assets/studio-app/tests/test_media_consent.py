@@ -1,6 +1,7 @@
 import os
 import unittest
 import uuid
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ from assets import (
     IMAGE_CONSENT_PURPOSE,
     CONSENT_POLICIES,
     _consent_disclosure,
+    create_provider_source_url,
     require_external_media_consent,
     router as assets_router,
 )
@@ -306,6 +308,45 @@ class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPException) as wrong_media:
                 require_external_media_consent(db, owner, audio, "runway", IMAGE_CONSENT_PURPOSE)
             self.assertEqual(wrong_media.exception.status_code, 404)
+
+    async def test_provider_image_url_supports_signed_head_and_get(self):
+        image_bytes = b"\xff\xd8\xff" + b"image-data"
+        with self.factory() as db:
+            image = Asset(
+                owner_id=self.user.id, project_id=self.project_id,
+                kind="source_image", storage_key=f"users/{self.user.id}/image.jpg",
+                mime_type="image/jpeg", size_bytes=len(image_bytes),
+                sha256="d" * 64, status="READY",
+            )
+            db.add(image); db.commit(); image_id = image.id
+
+        class FakeBody:
+            def read(self, size=-1): return image_bytes[:size]
+            def close(self): pass
+        class FakeClient:
+            def get_object(self, **kwargs): return {"Body": FakeBody()}
+        class FakeStorage:
+            def __init__(self):
+                self.config = SimpleNamespace(bucket="private")
+                self.client = FakeClient()
+            def head(self, key):
+                return {"size_bytes": len(image_bytes), "content_type": "image/jpeg"}
+
+        with patch.dict(os.environ, {
+            "APP_BASE_URL": "https://studio.example",
+            "AUTH_SECRET_KEY": "c" * 48,
+        }), patch("assets.S3MediaStorage", FakeStorage):
+            signed = create_provider_source_url(image_id)
+            parsed = urlsplit(signed)
+            path = parsed.path + "?" + parsed.query
+            head = await self.client.head(path)
+            self.assertEqual(head.status_code, 200)
+            self.assertEqual(head.headers.get("content-length"), str(len(image_bytes)))
+            fetched = await self.client.get(path)
+            self.assertEqual(fetched.status_code, 200)
+            self.assertEqual(fetched.content, image_bytes)
+            denied = await self.client.get(path + "&signature=bad")
+            self.assertEqual(denied.status_code, 403)
 
     async def test_disclosure_hash_covers_provider_data_and_retention_details(self):
         original = _consent_disclosure("runway")["consent_text_sha256"]
