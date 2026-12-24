@@ -732,16 +732,26 @@ $('exportWav').onclick=async()=>{
         });
         setStatus('audioStatus','Rendering synchronized mix…');
         const rendered=await offline.startRendering();
-        const wav=audioBufferToWav(rendered);
+        const normalize=$('normalizeMix')?.checked===true;
+        const targetDb=Number($('normalizeTarget')?.value??-1);
+        const targetPeak=Math.pow(10,targetDb/20);
+        let sourcePeak=0;
+        for(let channel=0;channel<rendered.numberOfChannels;channel++){
+            const samples=rendered.getChannelData(channel);
+            for(let i=0;i<samples.length;i++)sourcePeak=Math.max(sourcePeak,Math.abs(samples[i]));
+        }
+        const normalizationGain=normalize&&sourcePeak>0?Math.min(1000,targetPeak/sourcePeak):1;
+        const wav=audioBufferToWav(rendered,normalizationGain);
         const name=(project.name||'rebirth-project').replace(/[^a-z0-9-_]+/gi,'-').replace(/^-+|-+$/g,'')||'rebirth-project';
         downloadBlob(new Blob([wav],{type:'audio/wav'}),name+'-mix.wav');
-        setStatus('audioStatus','Exported '+decodedTracks.length+' synchronized tracks as a stereo 44.1 kHz, 16-bit PCM WAV mix.');
+        const mastering=normalize&&sourcePeak>0?' with sample-peak normalization to '+targetDb+' dBFS':'';
+        setStatus('audioStatus','Exported '+decodedTracks.length+' synchronized tracks as a stereo 44.1 kHz, 16-bit PCM WAV mix'+mastering+'.');
     }catch(e){
         setStatus('audioStatus','Mix export failed: '+e.message);
     }finally{button.disabled=false;}
 };
 
-function audioBufferToWav(buffer){
+function audioBufferToWav(buffer, outputGain=1){
     const ch=buffer.numberOfChannels;
     const len=buffer.length*ch*2;
     const out=new ArrayBuffer(44+len);
@@ -769,7 +779,7 @@ function audioBufferToWav(buffer){
 
     for(let i=0;i<buffer.length;i++){
         for(let c=0;c<ch;c++){
-            let s=Math.max(-1,Math.min(1,buffer.getChannelData(c)[i]));
+            let s=Math.max(-1,Math.min(1,buffer.getChannelData(c)[i]*outputGain));
             v.setInt16(off,s<0?s*32768:s*32767,true);
             off+=2;
         }
