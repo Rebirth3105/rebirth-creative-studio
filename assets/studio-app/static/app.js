@@ -650,11 +650,61 @@ async function loadCloudProjects(){
             const open=document.createElement('button');
             open.textContent='Open';
             open.onclick=()=>openCloudProject(item.id);
-            row.append(title,open);
+            const history=document.createElement('button');
+            history.textContent='History';
+            history.onclick=()=>showProjectHistory(item.id,row);
+            row.append(title,open,history);
             container.append(row);
         }
     }catch(error){
         container.textContent=error.message;
+    }
+}
+
+
+async function showProjectHistory(id,row){
+    const existing=row.nextElementSibling;
+    if(existing&&existing.classList.contains('project-history')){existing.remove();return;}
+    try{
+        const data=await studioApi('/api/projects/'+encodeURIComponent(id)+'/versions');
+        const panel=document.createElement('div');
+        panel.className='project-history';
+        const heading=document.createElement('strong');
+        heading.textContent='Saved versions';
+        panel.append(heading);
+        for(const item of (data.versions||[])){
+            const line=document.createElement('div');
+            line.className='project-history-row';
+            const label=document.createElement('span');
+            label.textContent='Version '+item.version+(item.created_at?' · '+new Date(item.created_at).toLocaleString():'');
+            const restore=document.createElement('button');
+            restore.textContent='Restore as latest';
+            restore.onclick=async()=>{
+                if(!confirm('Restore version '+item.version+'? This creates a new version and keeps all existing history.'))return;
+                try{
+                    const current=localStorage.getItem('rebirthStudioProject');
+                    if(current)localStorage.setItem('rebirthStudioPreviousLocalProject',current);
+                    const restored=await studioApi('/api/projects/'+encodeURIComponent(id)+'/restore/'+item.version,{method:'POST'});
+                    if(project.cloudId===id){
+                        project={...(restored.manifest||{}),cloudId:id,cloudVersion:restored.version,cloudManifestOnly:true};
+                        audioItems=[];videoItems=[];takes=[];
+                        $('lyricsText').value=project.lyrics||'';
+                        $('songTitle').value=project.songTitle||'';
+                        renderTracks();renderVideoTracks();
+                        localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
+                        setStatus('saveState','Restored cloud project version '+item.version);
+                    }
+                    await loadCloudProjects();
+                }catch(error){
+                    $('accountStatus').textContent='Version restore failed: '+error.message;
+                }
+            };
+            line.append(label,restore);
+            panel.append(line);
+        }
+        row.after(panel);
+    }catch(error){
+        $('accountStatus').textContent='Could not load project history: '+error.message;
     }
 }
 
