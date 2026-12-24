@@ -120,6 +120,20 @@ class TranscriptionWorkerTests(unittest.TestCase):
             self.assertAlmostEqual(float(saved.alignment_loss), 0.02)
             self.assertIsNotNone(saved.aligned_at)
 
+    def test_missing_cost_approval_prevents_provider_request(self):
+        with self.factory() as db:
+            task = TranscriptionJob(
+                owner_id=self.user_id, project_id=self.project_id, asset_id=self.asset_id,
+                operation="transcribe", state="QUEUED", idempotency_key="no-cost-approval",
+                progress=0, result_json={},
+            )
+            db.add(task)
+            db.commit()
+            task_id = str(task.id)
+        with patch.object(transcription_worker, "_provider_post") as provider:
+            self.assertEqual(transcription_worker.process_transcription_job(task_id), "FAILED")
+            provider.assert_not_called()
+
     def test_revoked_consent_prevents_provider_request(self):
         with self.factory() as db:
             consent = db.query(ConsentRecord).filter_by(asset_id=self.asset_id).one()
