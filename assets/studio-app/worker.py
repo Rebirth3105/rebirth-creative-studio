@@ -12,8 +12,9 @@ from decimal import Decimal
 from typing import Any
 
 from database import build_engine, session_factory
-from models import ProviderJob as ProviderJobRecord
-from providers import Capability, ProviderRegistry, JobState as AdapterJobState
+from models import Asset, ProviderJob as ProviderJobRecord
+from providers import Capability, JobState as AdapterJobState
+from provider_adapters import build_provider_registry
 
 
 _ENGINE = None
@@ -37,6 +38,43 @@ def _update_job(factory: Any, job_id: uuid.UUID, **changes: Any) -> bool:
         return True
 
 
+
+def _complete_job(factory: Any, job_id: uuid.UUID, result: dict[str, Any] | None,
+                  provider_job_id: str | None = None) -> None:
+    result_data = dict(result or {})
+    with factory() as session:
+        row = session.get(ProviderJobRecord, job_id)
+        if row is None or row.state == "CANCELLED":
+            return
+        storage_key = result_data.get("storage_key")
+        if storage_key:
+            asset = Asset(
+                owner_id=row.owner_id,
+                project_id=row.project_id,
+                kind=result_data["kind"],
+                storage_key=storage_key,
+                mime_type=result_data["mime_type"],
+                size_bytes=int(result_data["size_bytes"]),
+                sha256=result_data["sha256"],
+                metadata_json={
+                    "provider": result_data.get("provider"),
+                    "provider_job_id": provider_job_id,
+                    "model": result_data.get("model"),
+                    "capability": result_data.get("capability"),
+                },
+            )
+            session.add(asset)
+            session.flush()
+            row.result_asset_id = asset.id
+        row.provider_job_id = provider_job_id
+        row.state = "COMPLETED"
+        row.progress = Decimal("100")
+        row.result_json = result_data
+        row.error_code = None
+        row.error_message = None
+        session.commit()
+
+
 def _is_cancelled(factory: Any, job_id: uuid.UUID) -> bool:
     with factory() as session:
         row = session.get(ProviderJobRecord, job_id)
@@ -54,9 +92,7 @@ async def _run_adapter(job_id: uuid.UUID, adapter: Any, capability: Capability,
     _update_job(factory, job_id, **initial_changes)
 
     if state == AdapterJobState.COMPLETED:
-        _update_job(factory, job_id, state="COMPLETED", progress=Decimal("100"),
-                    provider_job_id=provider_job_id, result_json=dict(submitted.result or {}),
-                    error_code=None, error_message=None)
+        _complete_job(factory, job_id, dict(submitted.result or {}), provider_job_id)
         return "COMPLETED"
     if state in {AdapterJobState.FAILED, AdapterJobState.CANCELLED}:
         terminal = state.value
@@ -83,9 +119,7 @@ async def _run_adapter(job_id: uuid.UUID, adapter: Any, capability: Capability,
         if current.progress is not None and 0 <= current.progress <= 100:
             changes["progress"] = Decimal(str(current.progress))
         if current.state == AdapterJobState.COMPLETED:
-            changes.update(progress=Decimal("100"), result_json=dict(current.result or {}),
-                           error_code=None, error_message=None)
-            _update_job(factory, job_id, **changes)
+            _complete_job(factory, job_id, dict(current.result or {}), provider_job_id)
             return "COMPLETED"
         if current.state in {AdapterJobState.FAILED, AdapterJobState.CANCELLED}:
             if current.state == AdapterJobState.FAILED:
@@ -124,9 +158,17 @@ def process_provider_job(job_id: str) -> str:
             row.error_message = "The requested provider capability is not supported."
             session.commit()
             return row.state
+        if row.estimated_cost is None or row.cost_approved_at is None:
+            row.state = "FAILED"
+            row.error_code = "cost_approval_required"
+            row.error_message = "A confirmed cost estimate is required before this provider job can run."
+            session.commit()
+            return row.state
         payload = dict(row.request_json or {})
+        payload["_owner_id"] = str(row.owner_id)
+        payload["_project_id"] = str(row.project_id) if row.project_id else None
 
-    registry = ProviderRegistry()
+    registry = build_provider_registry()
     adapter = registry.get_adapter(provider_id)
     if adapter is None:
         _update_job(factory, parsed_id, state="FAILED", error_code="provider_adapter_unavailable",
