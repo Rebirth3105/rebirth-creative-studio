@@ -175,8 +175,8 @@ async def _submit_with_consent_lock(
         try:
             provider_payload = dict(payload)
             if is_image:
-                if asset.mime_type not in {"image/jpeg", "image/png"}:
-                    raise ExternalMediaConsentError("Runway image-to-video accepts verified JPEG or PNG source images only.")
+                if asset.mime_type not in {"image/jpeg", "image/png"} or asset.size_bytes > 16 * 1024 * 1024:
+                    raise ExternalMediaConsentError("Runway image-to-video requires a verified JPEG or PNG no larger than 16 MiB.")
                 # The object remains private. A short-lived signed URL is shared
                 # with Runway only after exact asset/provider/purpose consent.
                 provider_payload["_source_image_url"] = S3MediaStorage().create_download_url(
