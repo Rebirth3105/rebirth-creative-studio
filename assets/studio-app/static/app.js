@@ -1128,6 +1128,7 @@ async function generateAILyrics(){
 $('generateAILyrics').onclick=generateAILyrics;
 
 let activeSpeechAssetUrl=null;
+let activeSpeechAssetUrl=null;
 async function generateSpeech(){
     const button=$('generateSpeech'),status=$('speechJobStatus');
     const text=String($('speechText').value||'').trim();
@@ -1144,8 +1145,56 @@ async function generateSpeech(){
             payload:{text,voice_id:voiceId,model_id:$('speechModel').value,output_format:'mp3_44100_128'}};
         status.textContent='Checking ElevenLabs speech API and calculating the configured estimate…';
         const estimate=await studioApi('/api/jobs/estimate',{method:'POST',body:JSON.stringify(request)});
-        const approved=confirm('Generate real spoken audio with ElevenLabs?\nCharacters: '+estimate.details.characters+
-            '\nEstimated cost: 
+        const approved=confirm([
+            'Generate real spoken audio with ElevenLabs?',
+            'Characters: '+estimate.details.characters,
+            'Estimated cost: $'+estimate.estimated_cost_usd+' USD',
+            'Model: '+estimate.details.model,
+            'This is speech, not singing. The estimate uses your configured plan rate and safety margin.'
+        ].join(String.fromCharCode(10)));
+        if(!approved){status.textContent='Cancelled before submission. No provider job was created.';return;}
+        const key=(window.crypto&&window.crypto.randomUUID)?window.crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(16).slice(2);
+        const job=await studioApi('/api/jobs',{method:'POST',body:JSON.stringify({...request,confirm_cost:true,
+            confirmed_cost_usd:estimate.estimated_cost_usd,idempotency_key:key})});
+        status.textContent='Speech job '+job.id+' is '+job.state+'. Waiting for the worker to save the MP3…';
+        for(let attempt=0;attempt<180;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,2000));
+            const current=await studioApi('/api/jobs/'+encodeURIComponent(job.id));
+            status.textContent='Speech job state: '+current.state+'.';
+            if(current.state==='COMPLETED'){
+                if(!current.result_asset_id)throw Error('Speech job completed without a persisted audio asset.');
+                const signed=await studioApi('/api/assets/'+encodeURIComponent(current.result_asset_id)+'/download');
+                const response=await fetch(signed.url);
+                if(!response.ok)throw Error('The saved speech asset could not be downloaded for preview.');
+                const blob=await response.blob();
+                if(blob.size<256||!blob.type.includes('audio'))throw Error('The saved speech asset is empty or is not an audio file.');
+                if(activeSpeechAssetUrl)URL.revokeObjectURL(activeSpeechAssetUrl);
+                activeSpeechAssetUrl=URL.createObjectURL(blob);
+                $('speechPreview').src=activeSpeechAssetUrl;
+                $('speechDownload').href=activeSpeechAssetUrl;
+                $('speechDownload').hidden=false;
+                const file=new File([blob],'rebirth-spoken-audio.mp3',{type:'audio/mpeg'});
+                const audio=new Audio(activeSpeechAssetUrl);
+                const duration=await new Promise(resolve=>{
+                    audio.onloadedmetadata=()=>resolve(Number.isFinite(audio.duration)?audio.duration:0);
+                    audio.onerror=()=>resolve(0);
+                });
+                if(duration<=0)throw Error('The generated MP3 could not be decoded by the browser.');
+                audioItems.push({name:file.name,url:activeSpeechAssetUrl,file,blob,duration});
+                renderTracks();persist();
+                $('openSpeechInEditor').hidden=false;
+                status.textContent='MP3 retrieved and browser-decoded ('+duration.toFixed(1)+' seconds, '+blob.size+' bytes). Play the preview or open it in Audio Editor.';
+                await loadProviderJobs();
+                return;
+            }
+            if(current.state==='FAILED'||current.state==='CANCELLED')throw Error(current.error_message||('Speech job ended with state '+current.state+'.'));
+        }
+        throw Error('Speech job is still running. Its durable state remains available in provider job history.');
+    }catch(error){status.textContent='Speech generation unavailable: '+error.message;}
+    finally{button.disabled=false;}
+}
+$('generateSpeech').onclick=generateSpeech;
+$('openSpeechInEditor').onclick=()=>{const nav=document.querySelector('.nav[data-view="audio"]');if(nav)nav.click();};
 $('cancelAILyrics').onclick=async()=>{
     if(!activeAILyricsJobId)return;
     try{
