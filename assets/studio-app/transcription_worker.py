@@ -90,7 +90,8 @@ def process_transcription_job(job_id: str) -> str:
         try:
             approved_cost = Decimal(str((task.result_json or {}).get("estimated_cost_usd", "")))
             approved_duration = float((task.result_json or {}).get("duration_seconds", 0))
-            if not approved_cost.is_finite() or approved_cost <= 0 or not 0 < approved_duration <= 15 * 60 * 60:
+            max_duration = 10 * 60 * 60 if task.operation == "align" else 15 * 60 * 60
+            if not approved_cost.is_finite() or approved_cost <= 0 or not 0 < approved_duration <= max_duration:
                 raise InvalidOperation
         except (InvalidOperation, TypeError, ValueError):
             task.state = "FAILED"
