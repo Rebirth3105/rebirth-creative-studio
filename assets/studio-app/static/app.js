@@ -754,7 +754,7 @@ $('exportWav').onclick=async()=>{
             const trimEnd=Math.max(trimStart,Math.min(buffer.duration,Number(item.trimEnd??buffer.duration)));
             const clipDuration=Math.min(trimEnd-trimStart,total-offset);
             if(clipDuration<=0)return;
-            const envelope=offline.createGain();source.connect(gain);gain.connect(envelope);envelope.connect(pan);pan.connect(offline.destination);
+            const envelope=offline.createGain();gain.connect(envelope);envelope.connect(pan);pan.connect(offline.destination);
             const fadeIn=Math.min(clipDuration,Math.max(0,Number(item.fadeIn)||0));
             const fadeOut=Math.min(clipDuration,Math.max(0,Number(item.fadeOut)||0));
             envelope.gain.setValueAtTime(fadeIn>0?0:1,offset);
