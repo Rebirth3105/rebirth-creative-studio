@@ -155,7 +155,7 @@ def create_provider_source_url(asset_id: uuid.UUID | str, expires_seconds: int =
 
 @router.api_route("/provider-media/{asset_id}", methods=["GET", "HEAD"])
 def serve_provider_source_media(
-    asset_id: str, expires: int = Query(...), signature: str = Query(...),
+    asset_id: str, request: Request, expires: int = Query(...), signature: str = Query(...),
     db: Session = Depends(get_auth_db),
 ):
     """Serve one temporary, consent-authorized image to the external provider."""
@@ -188,14 +188,21 @@ def serve_provider_source_media(
             "Cache-Control": "private, no-store, max-age=0",
             "X-Content-Type-Options": "nosniff",
         }
-        if Request.scope if False else False:
-            pass
-        return headers, storage
+        if request.method == "HEAD":
+            return Response(status_code=200, headers=headers)
+        obj = storage.client.get_object(Bucket=storage.config.bucket, Key=asset.storage_key)
+        body = obj["Body"]
+        try:
+            content = body.read(16 * 1024 * 1024 + 1)
+        finally:
+            body.close()
+        if len(content) != asset.size_bytes:
+            raise HTTPException(409, "Source image bytes no longer match the verified asset size.")
+        return Response(content=content, status_code=200, headers=headers, media_type=asset.mime_type)
     except HTTPException:
         raise
     except Exception:
         raise HTTPException(503, "Private source image storage is unavailable.")
-
 
 class ExternalMediaConsentRequest(BaseModel):
     asset_id: str = Field(min_length=36, max_length=36)
