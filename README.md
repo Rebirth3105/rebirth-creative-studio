@@ -31,7 +31,7 @@ These are implementation foundations, not production proof. No real provider gen
 - ElevenLabs Music supports instrumental and complete lyric-led song output through the adapter. The returned result is a mixed song, not isolated vocal stems. Singing quality and lyric intelligibility have not been verified with a real provider response.
 - Runway PixVerse V7 supports the implemented asynchronous text-to-video adapter. No real generated video has been tested in this environment.
 - Speech synthesis is not used as a substitute for melodic singing.
-- No isolated singing-vocal adapter, native multitrack stems, source separation, speech synthesis, image-to-video, real AI audio-to-video generation, transcription/alignment, full DSP mixing/mastering, or verified MP3 export is implemented. The local audio-reactive visualizer is not an AI generation substitute.
+- No isolated singing-vocal adapter, native multitrack stems, source separation, speech synthesis, image-to-video, real AI audio-to-video generation, full DSP mixing/mastering, or verified MP3 export is implemented. Authenticated speech transcription and forced alignment are implemented as durable Redis/RQ tasks with PostgreSQL state, owner-scoped polling, idempotent transcription submissions, private audio storage, and consent revalidation immediately before provider transfer; real-provider acceptance still requires operator credentials and staging infrastructure. The local audio-reactive visualizer is not an AI generation substitute.
 - Cloud project manifests persist lyrics and metadata. The feature branch supports authenticated direct-to-private-S3 upload intents, verified completion, per-user storage quota, and signed downloads when a bucket is configured. Private-storage rights confirmation and external-provider consent are separate records. Provider consent is bound to one audio asset, provider, purpose and disclosure version, can be revoked, and is checked server-side before an audio-to-video job estimate/submission. No audio-to-video provider adapter is available yet, so consent alone does not enable generation.
 - Lyrics Studio and Video Editor now include cost-confirmed controls for real AI lyrics, instrumental/full-song generation, and Runway text-to-video jobs. They remain unavailable until provider credentials, pricing, database, Redis, and private S3 are configured.
 - The existing FFmpeg render remains synchronous and is not yet a durable background render job.
@@ -51,12 +51,12 @@ The existing browser-only workflows can run without PostgreSQL, Redis, or provid
 
 ## Provider and cloud configuration
 
-The feature branch requires PostgreSQL, Redis, a private S3-compatible bucket, and provider credentials before cloud generation can be enabled. Set server-side values from `assets/studio-app/.env.example`; do not place secrets in browser JavaScript or commit credentials.
+The feature branch requires PostgreSQL, Redis, a private S3-compatible bucket, and provider credentials before cloud generation, transcription, or alignment can be enabled. Set server-side values from `assets/studio-app/.env.example`; do not place secrets in browser JavaScript or commit credentials.
 
 - Set `DATABASE_URL`, then review and apply the Alembic migration against staging before production.
 - Set `AUTH_SECRET_KEY`, `APP_BASE_URL`, `REGISTRATION_INVITE_CODE`, and exact `ALLOWED_ORIGINS` values if cross-origin access is required. Never use wildcard origins with credentialed requests.
 - Set `REDIS_URL` and deploy a separate Render Background Worker:
-  `rq worker --url "$REDIS_URL" rebirth-provider-jobs`.
+  `rq worker --url "$REDIS_URL" rebirth-provider-jobs rebirth-transcription-jobs` (the same worker listens for both provider-generation and transcription/alignment tasks).
 - Configure private S3 endpoint, region, bucket, and least-privilege credentials.
 - Configure provider-specific API keys, model IDs, and current pricing inputs.
 - Set `AI_USER_DAILY_BUDGET_USD`; optional global budget and active-job limit are also available.
