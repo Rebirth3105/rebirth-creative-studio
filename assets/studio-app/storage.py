@@ -175,6 +175,50 @@ class S3MediaStorage:
             "sha256": sha256,
         }
 
+    def verify_uploaded_object(self, key: str, expected_size: int, expected_type: str) -> dict[str, Any]:
+        self._validate_key(key)
+        head = self.head(key)
+        if head["size_bytes"] != expected_size or head["content_type"] != expected_type:
+            raise ValueError("Uploaded object size or content type does not match the approved upload intent.")
+        response = self.client.get_object(Bucket=self.config.bucket, Key=key)
+        body = response["Body"]
+        digest = hashlib.sha256()
+        prefix = b""
+        total = 0
+        try:
+            while True:
+                chunk = body.read(1024 * 1024)
+                if not chunk:
+                    break
+                if len(prefix) < 512:
+                    prefix += chunk[:512 - len(prefix)]
+                digest.update(chunk)
+                total += len(chunk)
+                if total > expected_size:
+                    raise ValueError("Uploaded object exceeds the approved size.")
+        finally:
+            body.close()
+        if total != expected_size:
+            raise ValueError("Uploaded object is incomplete.")
+        signatures = {
+            "audio/mpeg": lambda b: b.startswith(b"ID3") or (len(b) > 1 and b[0] == 0xFF and (b[1] & 0xE0) == 0xE0),
+            "audio/wav": lambda b: b.startswith(b"RIFF") and b[8:12] == b"WAVE",
+            "audio/x-wav": lambda b: b.startswith(b"RIFF") and b[8:12] == b"WAVE",
+            "audio/mp4": lambda b: b[4:8] == b"ftyp",
+            "audio/webm": lambda b: b.startswith(bytes.fromhex("1a45dfa3")),
+            "video/mp4": lambda b: b[4:8] == b"ftyp",
+            "video/quicktime": lambda b: b[4:8] == b"ftyp",
+            "video/webm": lambda b: b.startswith(bytes.fromhex("1a45dfa3")),
+            "image/jpeg": lambda b: b.startswith(bytes.fromhex("ffd8ff")),
+            "image/png": lambda b: b.startswith(bytes.fromhex("89504e470d0a1a0a")),
+            "image/webp": lambda b: b.startswith(b"RIFF") and b[8:12] == b"WEBP",
+            "text/vtt": lambda b: b.lstrip().startswith(b"WEBVTT"),
+            "application/zip": lambda b: b.startswith(b"PK"),
+        }
+        if not signatures[expected_type](prefix):
+            raise ValueError("Uploaded content does not match the declared media type.")
+        return {"size_bytes": total, "mime_type": expected_type, "sha256": digest.hexdigest()}
+
     def create_download_url(self, key: str, expires_seconds: int = 300) -> str:
         self._validate_key(key)
         return self.client.generate_presigned_url(
