@@ -8,6 +8,10 @@ from __future__ import annotations
 import hashlib
 import os
 import uuid
+import shutil
+import subprocess
+import tempfile
+from decimal import Decimal, InvalidOperation, ROUND_CEILING
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -25,7 +29,69 @@ router = APIRouter(prefix="/api/transcriptions", tags=["transcription"])
 API_BASE = "https://api.elevenlabs.io/v1"
 ALLOWED_TYPES = {"audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/mp4", "audio/webm"}
 MAX_TRANSCRIPT_TEXT = 500_000
+MAX_AUDIO_DURATION_SECONDS = 15 * 60 * 60
 CONSENT_TEXT_VERSION = "speech-processing-v1"
+
+
+def _probe_audio_duration(audio: bytes, filename: str) -> float:
+    """Derive duration server-side; never trust a browser-supplied duration for billing."""
+    executable = shutil.which("ffprobe")
+    if not executable:
+        raise HTTPException(503, "FFprobe is required for server-side transcription cost estimation.")
+    suffix = os.path.splitext(filename)[1][:12] or ".audio"
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="rebirth-stt-", suffix=suffix, delete=False) as source:
+            source.write(audio)
+            path = source.name
+        result = subprocess.run(
+            [executable, "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", path],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        if result.returncode != 0:
+            raise HTTPException(422, "The uploaded audio duration could not be verified.")
+        duration = float(result.stdout.strip())
+        if not 0.1 <= duration <= MAX_AUDIO_DURATION_SECONDS:
+            raise HTTPException(422, "Audio duration must be between 0.1 seconds and 15 hours.")
+        return duration
+    except (ValueError, subprocess.TimeoutExpired):
+        raise HTTPException(422, "The uploaded audio duration could not be verified.")
+    finally:
+        if path:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+def _estimate_metered_cost(duration_seconds: float, operation: str) -> Decimal:
+    rate_name = (
+        "ELEVENLABS_ALIGNMENT_COST_PER_MINUTE_USD"
+        if operation == "align" else "ELEVENLABS_STT_COST_PER_MINUTE_USD"
+    )
+    raw_rate = os.getenv(rate_name, "").strip()
+    if not raw_rate:
+        raise HTTPException(503, f"{rate_name} must be configured before metered speech processing.")
+    try:
+        rate = Decimal(raw_rate)
+        margin = Decimal(os.getenv("AI_COST_ESTIMATE_MARGIN", "1.20"))
+    except InvalidOperation:
+        raise HTTPException(503, "Speech processing pricing configuration is invalid.")
+    if rate <= 0 or not Decimal("1.0") <= margin <= Decimal("3.0"):
+        raise HTTPException(503, "Speech processing pricing configuration is invalid.")
+    amount = Decimal(str(duration_seconds)) / Decimal("60") * rate * margin
+    return amount.quantize(Decimal("0.0001"), rounding=ROUND_CEILING)
+
+
+def _cost_confirmation_error(amount: Decimal, duration_seconds: float, operation: str):
+    return HTTPException(409, detail={
+        "code": "cost_confirmation_required",
+        "operation": operation,
+        "duration_seconds": round(duration_seconds, 3),
+        "estimated_cost_usd": str(amount),
+        "message": "Review and explicitly approve this server-calculated provider cost before submission.",
+    })
 CONSENT_TEXT = "I authorize ElevenLabs to process this audio for transcription and word-level alignment, and confirm that I have the rights to submit it."
 
 
@@ -185,6 +251,8 @@ async def transcribe_audio(
     provider_processing_authorized: bool = Form(False),
     rights_confirmed: bool = Form(False),
     idempotency_key: str = Form(""),
+    confirm_cost: bool = Form(False),
+    confirmed_cost_usd: str = Form(""),
     file: UploadFile = File(...),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_auth_db),
@@ -236,6 +304,14 @@ async def transcribe_audio(
         raise HTTPException(415, "Audio bytes do not match the declared media type.")
     if not _api_key():
         raise HTTPException(503, "Speech provider credentials are not configured.")
+    duration_seconds = _probe_audio_duration(audio, filename)
+    estimated_cost = _estimate_metered_cost(duration_seconds, "transcribe")
+    try:
+        confirmed_amount = Decimal(confirmed_cost_usd) if confirmed_cost_usd else None
+    except InvalidOperation:
+        confirmed_amount = None
+    if not confirm_cost or confirmed_amount != estimated_cost:
+        raise _cost_confirmation_error(estimated_cost, duration_seconds, "transcribe")
     storage = S3MediaStorage()
     try:
         stored = storage.put_bytes(
@@ -251,7 +327,7 @@ async def transcribe_audio(
         owner_id=user.id, project_id=project.id, kind="speech_audio",
         storage_key=stored["storage_key"], mime_type=stored["mime_type"],
         size_bytes=stored["size_bytes"], sha256=stored["sha256"], status="READY",
-        metadata_json={"original_filename": filename, "provider_processing": "elevenlabs_scribe"},
+        metadata_json={"original_filename": filename, "provider_processing": "elevenlabs_scribe", "duration_seconds": duration_seconds, "estimated_cost_usd": str(estimated_cost)},
     )
     db.add(asset)
     db.flush()
@@ -264,7 +340,7 @@ async def transcribe_audio(
     task = TranscriptionJob(
         owner_id=user.id, project_id=project.id, asset_id=asset.id,
         operation="transcribe", state="QUEUED", idempotency_key=key,
-        progress=0, result_json={},
+        progress=0, result_json={"estimated_cost_usd": str(estimated_cost), "duration_seconds": duration_seconds},
     )
     db.add(consent)
     db.add(task)
