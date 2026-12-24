@@ -301,7 +301,7 @@ function exportTranscript(kind){
     downloadTranscriptFile(kind==='srt'?lines.join('\n\n')+'\n':'WEBVTT\n\n'+lines.join('\n\n')+'\n','rebirth-transcript.'+kind,kind==='srt'?'application/x-subrip':'text/vtt');
 }
 let transcriptionRequestKey=null;
-let activeTranscript=null;
+
 async function uploadPrivateAsset(file,kind,projectId){
     const mime=({'audio/mp3':'audio/mpeg','audio/wave':'audio/wav','audio/x-m4a':'audio/mp4'}[file.type]||file.type);
     const intent=await studioApi('/api/assets/upload-intents',{method:'POST',body:JSON.stringify({
