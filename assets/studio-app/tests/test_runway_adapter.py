@@ -45,6 +45,17 @@ class RunwayVideoRequestTests(unittest.TestCase):
         self.assertEqual(credits, 25)
         self.assertEqual(cost, Decimal("0.25"))
 
+    def test_image_to_video_server_estimate_does_not_require_client_signed_url(self):
+        estimate, details = estimate_job_cost("runway", Capability.IMAGE_TO_VIDEO, {
+            "source_asset_id": "00000000-0000-0000-0000-000000000001",
+            "promptText": "A person turns toward the camera",
+            "duration": 5,
+            "ratio": "1280:720",
+        })
+        self.assertEqual(estimate, Decimal("0.2500"))
+        self.assertEqual(details["credits"], 25)
+        self.assertEqual(details["model"], "gen4_turbo")
+
     def test_image_to_video_rejects_missing_source_prompt_and_invalid_duration(self):
         with self.assertRaises(ValueError):
             build_runway_image_request({"promptText": "move"})
