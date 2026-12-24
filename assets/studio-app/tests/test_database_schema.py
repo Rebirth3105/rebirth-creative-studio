@@ -9,10 +9,16 @@ from models import Asset, Base, ConsentRecord, LyricsRevision, Project, Provider
 class DatabaseSchemaTests(unittest.TestCase):
     def test_all_persistence_tables_are_declared(self):
         expected = {
-            "users", "projects", "assets", "lyrics_revisions",
+            "users", "user_sessions", "projects", "assets", "lyrics_revisions",
             "provider_jobs", "consent_records", "usage_records", "export_records",
         }
         self.assertEqual(set(Base.metadata.tables), expected)
+
+    def test_user_sessions_support_expiry_and_revocation(self):
+        from models import UserSession
+        self.assertIn("expires_at", UserSession.__table__.c)
+        self.assertIn("revoked_at", UserSession.__table__.c)
+        self.assertIn("token_sha256", UserSession.__table__.c)
 
     def test_original_asset_reference_is_restrictive(self):
         fk = next(iter(Asset.__table__.c.original_asset_id.foreign_keys))
