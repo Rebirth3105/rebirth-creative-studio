@@ -401,7 +401,7 @@ class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
             fetched = await self.client.get(path)
             self.assertEqual(fetched.status_code, 200)
             self.assertEqual(fetched.content, image_bytes)
-            denied = await self.client.get(path + "&signature=bad")
+            denied = await self.client.get(path.replace("signature=", "signature=bad", 1))
             self.assertEqual(denied.status_code, 403)
             with self.factory() as db:
                 current_consent = db.query(ConsentRecord).filter_by(id=consent_id).one()
