@@ -103,5 +103,7 @@ def validate_startup_configuration(env: Mapping[str, str] | None = None) -> list
         warnings.append("A music provider is selected but its server-side API key is missing.")
     if values.get("AI_VIDEO_PROVIDER") and not (values.get("AI_VIDEO_API_KEY") or values.get("RUNWAYML_API_SECRET")):
         warnings.append("A video provider is selected but its server-side API key is missing.")
+    if values.get("AI_IMAGE_TO_VIDEO_PROVIDER") and not (values.get("AI_IMAGE_TO_VIDEO_API_KEY") or values.get("RUNWAYML_API_SECRET")):
+        warnings.append("An image-to-video provider is selected but its server-side API key is missing.")
 
     return warnings
