@@ -67,6 +67,183 @@ def _asset_summary(asset: Asset) -> dict[str, Any]:
     }
 
 
+# Consent is deliberately provider-, purpose-, and asset-specific. Provider
+# terms can change independently; the disclosure below does not promise a
+# retention period that the provider has not contractually guaranteed.
+CONSENT_POLICIES = {
+    "runway": {
+        "name": "Runway",
+        "privacy_url": "https://runwayml.com/privacy-policy",
+        "retention": "Runway's current privacy policy and your account terms govern retention and processing. REBIRTH cannot guarantee provider-side deletion or a fixed retention period.",
+        "data_shared": ["The selected audio file", "The video-generation prompt", "Required technical media metadata"],
+        "reason": "Submit the selected audio to Runway for the specifically requested audio-to-video generation task.",
+    },
+    "openai": {
+        "name": "OpenAI",
+        "privacy_url": "https://openai.com/policies/privacy-policy/",
+        "retention": "OpenAI's current privacy policy and API data controls govern retention and processing. REBIRTH cannot guarantee provider-side deletion or a fixed retention period.",
+        "data_shared": ["The selected audio file", "The requested processing prompt", "Required technical media metadata"],
+        "reason": "Submit the selected audio to the configured OpenAI service for the specifically requested processing task.",
+    },
+    "elevenlabs": {
+        "name": "ElevenLabs",
+        "privacy_url": "https://elevenlabs.io/privacy",
+        "retention": "ElevenLabs' current privacy policy and your account terms govern retention and processing. REBIRTH cannot guarantee provider-side deletion or a fixed retention period.",
+        "data_shared": ["The selected audio file", "The requested processing prompt", "Required technical media metadata"],
+        "reason": "Submit the selected audio to the configured ElevenLabs service for the specifically requested processing task.",
+    },
+}
+CONSENT_PURPOSE = "audio_to_video"
+CONSENT_VERSION = "audio-to-video-disclosure-v1"
+
+
+def _consent_disclosure(provider: str) -> dict[str, Any]:
+    policy = CONSENT_POLICIES.get(provider)
+    if not policy:
+        raise HTTPException(422, "No reviewed external-media disclosure exists for this provider.")
+    text = (
+        f"I authorize {policy['name']} to receive the selected audio and the listed technical metadata "
+        f"for audio-to-video generation only. {policy['retention']} I confirm I have the rights and "
+        "permissions required to submit this media. This authorization applies only to this provider, "
+        "this asset, and this purpose, and may be revoked for future processing."
+    )
+    return {**policy, "provider": provider, "purpose": CONSENT_PURPOSE,
+            "consent_text_version": CONSENT_VERSION, "consent_text": text,
+            "consent_text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+
+
+class ExternalMediaConsentRequest(BaseModel):
+    asset_id: str = Field(min_length=36, max_length=36)
+    provider: str = Field(min_length=1, max_length=100)
+    purpose: str = Field(min_length=1, max_length=120)
+    consent_text_version: str = Field(min_length=1, max_length=80)
+    rights_confirmed: bool
+    authorize_external_processing: bool
+
+
+def require_external_media_consent(
+    db: Session, user: User, asset: Asset, provider: str, purpose: str,
+) -> ConsentRecord:
+    """Enforce exact asset/provider/purpose consent immediately before submission."""
+    if asset.owner_id != user.id or asset.status != "READY" or not asset.kind in {"source_audio", "recording", "mix", "vocal", "instrumental", "stem"}:
+        raise HTTPException(404, "Eligible audio asset not found.")
+    if purpose != CONSENT_PURPOSE:
+        raise HTTPException(422, "Unsupported external-media processing purpose.")
+    policy = _consent_disclosure(provider)
+    record = db.query(ConsentRecord).filter(
+        ConsentRecord.owner_id == user.id,
+        ConsentRecord.asset_id == asset.id,
+        ConsentRecord.provider == provider,
+        ConsentRecord.purpose == purpose,
+        ConsentRecord.consent_text_version == policy["consent_text_version"],
+        ConsentRecord.consent_text_sha256 == policy["consent_text_sha256"],
+        ConsentRecord.rights_confirmed.is_(True),
+        ConsentRecord.revoked_at.is_(None),
+    ).order_by(ConsentRecord.granted_at.desc()).first()
+    if record is None:
+        raise HTTPException(403, "Explicit, current consent for this exact audio asset, provider, and purpose is required.")
+    return record
+
+
+@router.get("/consent-policies")
+def list_external_media_consent_policies(
+    purpose: str = Query(default=CONSENT_PURPOSE),
+    user: User = Depends(get_current_user),
+):
+    if purpose != CONSENT_PURPOSE:
+        raise HTTPException(422, "Unsupported external-media processing purpose.")
+    configured = os.getenv("AI_AUDIO_TO_VIDEO_PROVIDER", "").strip().lower()
+    if not configured:
+        return {"purpose": purpose, "providers": [], "message": "No audio-to-video provider is configured. No external transfer is available."}
+    disclosure = _consent_disclosure(configured)
+    return {"purpose": purpose, "providers": [disclosure]}
+
+
+@router.post("/consents")
+def grant_external_media_consent(
+    body: ExternalMediaConsentRequest, request: Request,
+    user: User = Depends(get_current_user), db: Session = Depends(get_auth_db),
+):
+    require_csrf(request)
+    _rate_limit(request, "external-media-consent", limit=20, window=3600)
+    if not body.authorize_external_processing or not body.rights_confirmed:
+        raise HTTPException(400, "Explicit external-processing authorization and rights confirmation are required.")
+    if body.purpose != CONSENT_PURPOSE:
+        raise HTTPException(422, "Unsupported external-media processing purpose.")
+    configured = os.getenv("AI_AUDIO_TO_VIDEO_PROVIDER", "").strip().lower()
+    if not configured or body.provider != configured:
+        raise HTTPException(409, "Consent can only be granted for the currently configured audio-to-video provider.")
+    policy = _consent_disclosure(body.provider)
+    if body.consent_text_version != policy["consent_text_version"]:
+        raise HTTPException(409, "The consent disclosure changed. Review the current disclosure and try again.")
+    asset = _owned_asset(body.asset_id, user, db)
+    if asset.status != "READY" or asset.kind not in {"source_audio", "recording", "mix", "vocal", "instrumental", "stem"}:
+        raise HTTPException(409, "Select a verified audio asset before granting external-processing consent.")
+    # A new grant supersedes any active grant for the same exact scope; history is retained.
+    active = db.query(ConsentRecord).filter(
+        ConsentRecord.owner_id == user.id, ConsentRecord.asset_id == asset.id,
+        ConsentRecord.provider == body.provider, ConsentRecord.purpose == body.purpose,
+        ConsentRecord.revoked_at.is_(None),
+    ).all()
+    now = datetime.now(timezone.utc)
+    for old in active:
+        old.revoked_at = now
+    record = ConsentRecord(
+        owner_id=user.id, asset_id=asset.id, provider=body.provider, purpose=body.purpose,
+        consent_text_version=policy["consent_text_version"],
+        consent_text_sha256=policy["consent_text_sha256"], rights_confirmed=True,
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return {"id": str(record.id), "asset_id": str(asset.id), "provider": record.provider,
+            "purpose": record.purpose, "granted_at": record.granted_at.isoformat(),
+            "revoked_at": None, "consent_text_version": record.consent_text_version}
+
+
+@router.get("/consents")
+def list_external_media_consents(
+    asset_id: str | None = Query(default=None),
+    user: User = Depends(get_current_user), db: Session = Depends(get_auth_db),
+):
+    query = db.query(ConsentRecord).filter(
+        ConsentRecord.owner_id == user.id, ConsentRecord.purpose == CONSENT_PURPOSE,
+    )
+    if asset_id:
+        asset = _owned_asset(asset_id, user, db)
+        query = query.filter(ConsentRecord.asset_id == asset.id)
+    rows = query.order_by(ConsentRecord.granted_at.desc()).limit(200).all()
+    return {"consents": [{"id": str(row.id), "asset_id": str(row.asset_id) if row.asset_id else None,
+                          "provider": row.provider, "purpose": row.purpose,
+                          "consent_text_version": row.consent_text_version,
+                          "granted_at": row.granted_at.isoformat() if row.granted_at else None,
+                          "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None}
+                         for row in rows]}
+
+
+@router.post("/consents/{consent_id}/revoke")
+def revoke_external_media_consent(
+    consent_id: str, request: Request,
+    user: User = Depends(get_current_user), db: Session = Depends(get_auth_db),
+):
+    require_csrf(request)
+    try:
+        parsed = uuid.UUID(consent_id)
+    except ValueError:
+        raise HTTPException(404, "Consent record not found.")
+    record = db.query(ConsentRecord).filter(
+        ConsentRecord.id == parsed, ConsentRecord.owner_id == user.id,
+        ConsentRecord.purpose == CONSENT_PURPOSE,
+    ).with_for_update().first()
+    if record is None:
+        raise HTTPException(404, "Consent record not found.")
+    if record.revoked_at is None:
+        record.revoked_at = datetime.now(timezone.utc)
+        db.commit()
+    return {"id": str(record.id), "revoked": True,
+            "revoked_at": record.revoked_at.isoformat()}
+
+
 @router.post("/upload-intents")
 def create_upload_intent(body: UploadIntentRequest, request: Request,
                          user: User = Depends(get_current_user),
