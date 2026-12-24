@@ -5,7 +5,7 @@ import os
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pathlib import Path
-from providers import ProviderRegistry
+from provider_adapters import build_provider_registry
 import tempfile
 import subprocess
 import shutil
@@ -48,7 +48,7 @@ def health():
 @app.get("/api/capabilities")
 def provider_capabilities():
     """Expose provider configuration state without exposing credentials."""
-    return {"capabilities": ProviderRegistry().status()}
+    return {"capabilities": build_provider_registry().status()}
 
 
 # ---------------- FREE LYRICS GENERATOR ----------------
