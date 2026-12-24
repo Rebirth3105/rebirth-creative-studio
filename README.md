@@ -36,4 +36,4 @@ Run the unit tests from `assets/studio-app/` with:
 python -m unittest discover -s tests -v
 ```
 
-The current app still has no authentication, PostgreSQL, durable object storage, or background worker. Do not expose the service publicly as a multi-user cloud project store until those controls are implemented.
+The repository now includes SQLAlchemy models and an Alembic initial migration for PostgreSQL. To apply it, provision a PostgreSQL database, set `DATABASE_URL` as a server-side secret, then run `cd assets/studio-app && alembic upgrade head`. This schema is not yet connected to project endpoints. The app still has no authentication, durable object storage, or background worker. Do not expose it as a multi-user cloud project store until ownership checks and those services are implemented.
