@@ -280,7 +280,7 @@ function exportTimedTranscript(kind){
     const link=document.createElement('a');link.href=url;link.download='rebirth-transcript.'+kind;link.click();URL.revokeObjectURL(url);
 }
 async function waitForTranscriptionJob(jobId,status){
-    for(let attempt=0;attempt<240;attempt++){
+    for(let attempt=0;attempt<1200;attempt++){
         await new Promise(resolve=>setTimeout(resolve,1500));
         const current=await studioApi('/api/transcriptions/jobs/'+encodeURIComponent(jobId));
         status.textContent='Speech job '+current.state.toLowerCase()+'.';
