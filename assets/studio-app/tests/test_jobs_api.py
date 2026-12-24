@@ -1,0 +1,174 @@
+import os
+import unittest
+from unittest.mock import patch
+
+import httpx
+from fastapi import FastAPI
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from auth_routes import _memory_hits, _memory_lock, get_auth_db, router as auth_router
+from jobs import router as jobs_router
+from models import Base
+from projects import router as projects_router
+from providers import Capability, ProviderHealth
+
+
+class FakeRunwayAdapter:
+    provider_id = "runway"
+    capabilities = frozenset({Capability.TEXT_TO_VIDEO})
+
+    async def health_check(self):
+        return ProviderHealth(True, "test provider healthy")
+
+
+class FakeRegistry:
+    def __init__(self):
+        self.adapter = FakeRunwayAdapter()
+
+    def get_adapter(self, provider_id):
+        return self.adapter if provider_id == "runway" else None
+
+    def status(self):
+        return [{
+            "capability": "text_to_video",
+            "provider": "runway",
+            "state": "configured_unverified",
+        }]
+
+
+class ProviderJobApiTests(unittest.IsolatedAsyncioTestCase):
+    TEST_PASSWORD = "p" * 16
+    INVITE = "invite-" + "e" * 32
+
+    async def asyncSetUp(self):
+        with _memory_lock:
+            _memory_hits.clear()
+        self.engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(self.engine)
+        self.factory = sessionmaker(bind=self.engine, expire_on_commit=False)
+        self.app = FastAPI()
+        self.app.include_router(auth_router)
+        self.app.include_router(projects_router)
+        self.app.include_router(jobs_router)
+
+        def override_db():
+            with self.factory() as session:
+                yield session
+
+        self.app.dependency_overrides[get_auth_db] = override_db
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app),
+            base_url="http://testserver",
+        )
+        self.env = patch.dict(os.environ, {
+            "AUTH_SECRET_KEY": "f" * 48,
+            "REGISTRATION_INVITE_CODE": self.INVITE,
+            "APP_BASE_URL": "http://testserver",
+            "AI_VIDEO_PROVIDER": "runway",
+            "AI_VIDEO_API_KEY": "test-provider-key",
+            "AI_COST_ESTIMATE_MARGIN": "1.2",
+        })
+        self.env.start()
+        self.registry_patch = patch("jobs.build_provider_registry", return_value=FakeRegistry())
+        self.registry_patch.start()
+        self.queue_patch = patch("jobs.enqueue_provider_job")
+        self.enqueue = self.queue_patch.start()
+        csrf = (await self.client.get("/api/auth/csrf")).json()["csrf_token"]
+        registered = await self.client.post(
+            "/api/auth/register",
+            headers={"X-CSRF-Token": csrf},
+            json={"email": "job-owner@example.com", "password": self.TEST_PASSWORD, "invite_code": self.INVITE},
+        )
+        self.assertEqual(registered.status_code, 200, registered.text)
+        self.csrf = self.client.cookies.get("rebirth_csrf")
+        created = await self.client.post(
+            "/api/projects",
+            headers={"X-CSRF-Token": self.csrf},
+            json={"title": "Video project", "manifest": {"name": "Video project"}},
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        self.project_id = created.json()["id"]
+
+    async def asyncTearDown(self):
+        self.registry_patch.stop()
+        self.queue_patch.stop()
+        await self.client.aclose()
+        self.env.stop()
+        Base.metadata.drop_all(self.engine)
+        self.engine.dispose()
+
+    def _payload(self):
+        return {
+            "project_id": self.project_id,
+            "provider": "runway",
+            "capability": "text_to_video",
+            "payload": {
+                "promptText": "A cinematic sunset over the ocean",
+                "duration": 5,
+                "resolution": "720p",
+                "ratio": "16:9",
+            },
+        }
+
+    async def test_estimate_confirmation_submission_status_and_cancel(self):
+        estimated = await self.client.post("/api/jobs/estimate", json=self._payload())
+        self.assertEqual(estimated.status_code, 200, estimated.text)
+        self.assertEqual(estimated.json()["estimated_cost_usd"], "0.3600")
+
+        body = {
+            **self._payload(),
+            "confirm_cost": True,
+            "confirmed_cost_usd": "0.3600",
+            "idempotency_key": "job-request-001",
+        }
+        created = await self.client.post(
+            "/api/jobs", headers={"X-CSRF-Token": self.csrf}, json=body
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertEqual(created.json()["state"], "QUEUED")
+        self.enqueue.assert_called_once()
+
+        duplicate = await self.client.post(
+            "/api/jobs", headers={"X-CSRF-Token": self.csrf}, json=body
+        )
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(duplicate.json()["id"], created.json()["id"])
+        self.enqueue.assert_called_once()
+
+        status = await self.client.get("/api/jobs/" + created.json()["id"])
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.json()["estimated_cost_usd"], "0.3600")
+
+        cancelled = await self.client.post(
+            "/api/jobs/" + created.json()["id"] + "/cancel",
+            headers={"X-CSRF-Token": self.csrf},
+        )
+        self.assertEqual(cancelled.status_code, 200)
+        self.assertEqual(cancelled.json()["state"], "CANCELLED")
+
+    async def test_cost_confirmation_is_mandatory_and_must_match_server_estimate(self):
+        body = {
+            **self._payload(),
+            "confirm_cost": False,
+            "confirmed_cost_usd": "0.3600",
+        }
+        denied = await self.client.post(
+            "/api/jobs", headers={"X-CSRF-Token": self.csrf}, json=body
+        )
+        self.assertEqual(denied.status_code, 400)
+        body["confirm_cost"] = True
+        body["confirmed_cost_usd"] = "0.0100"
+        mismatch = await self.client.post(
+            "/api/jobs", headers={"X-CSRF-Token": self.csrf}, json=body
+        )
+        self.assertEqual(mismatch.status_code, 409)
+
+
+if __name__ == "__main__":
+    unittest.main()
