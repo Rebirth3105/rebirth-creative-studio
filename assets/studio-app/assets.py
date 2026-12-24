@@ -188,7 +188,7 @@ def grant_external_media_consent(
     env_name = "AI_TRANSCRIPTION_PROVIDER" if body.purpose == TRANSCRIPTION_PURPOSE else "AI_AUDIO_TO_VIDEO_PROVIDER"
     configured = os.getenv(env_name, "").strip().lower()
     if not configured or body.provider != configured:
-        raise HTTPException(409, "Consent can only be granted for the currently configured audio-to-video provider.")
+        raise HTTPException(409, "Consent can only be granted for the currently configured provider and processing purpose.")
     policy = _consent_disclosure(body.provider, body.purpose)
     if body.consent_text_version != policy["consent_text_version"]:
         raise HTTPException(409, "The consent disclosure changed. Review the current disclosure and try again.")
