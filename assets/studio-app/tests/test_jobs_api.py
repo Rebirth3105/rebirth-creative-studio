@@ -81,7 +81,7 @@ class ProviderJobApiTests(unittest.IsolatedAsyncioTestCase):
             "AI_VIDEO_API_KEY": "x" * 32,
             "AI_COST_ESTIMATE_MARGIN": "1.2",
             "AI_USER_DAILY_BUDGET_USD": "10.00",
-            "MAX_USER_STORAGE_BYTES": "2000000",
+            "MAX_USER_STORAGE_BYTES": "2000000000",
         })
         self.env.start()
         self.registry_patch = patch("jobs.build_provider_registry", return_value=FakeRegistry())
@@ -189,6 +189,21 @@ class ProviderJobApiTests(unittest.IsolatedAsyncioTestCase):
             "/api/jobs", headers={"X-CSRF-Token": self.csrf}, json=body
         )
         self.assertEqual(second.status_code, 429)
+
+
+    async def test_media_generation_reserves_storage_before_paid_submission(self):
+        os.environ["MAX_USER_STORAGE_BYTES"] = "1000"
+        body = {
+            **self._payload(),
+            "confirm_cost": True,
+            "confirmed_cost_usd": "0.3600",
+            "idempotency_key": "storage-reservation-001",
+        }
+        response = await self.client.post(
+            "/api/jobs", headers={"X-CSRF-Token": self.csrf}, json=body
+        )
+        self.assertEqual(response.status_code, 413)
+        self.enqueue.assert_not_called()
 
     async def test_cost_confirmation_is_mandatory_and_must_match_server_estimate(self):
         body = {
