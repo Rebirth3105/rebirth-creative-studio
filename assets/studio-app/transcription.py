@@ -39,6 +39,9 @@ def _valid_audio_signature(content_type: str, audio: bytes) -> bool:
 
 
 def _api_key() -> str:
+    provider = os.getenv("AI_TRANSCRIPTION_PROVIDER", "elevenlabs").strip().lower()
+    if provider != "elevenlabs":
+        return ""
     return (os.getenv("AI_TRANSCRIPTION_API_KEY", "").strip()
             or os.getenv("ELEVENLABS_API_KEY", "").strip())
 
