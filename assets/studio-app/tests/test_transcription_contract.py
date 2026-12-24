@@ -52,6 +52,8 @@ class TranscriptionContractTests(unittest.TestCase):
         self.assertIn("/api/transcriptions/{transcript_id}/align", paths)
         self.assertIn("/api/transcriptions/jobs/{job_id}", paths)
         self.assertIn("/api/transcriptions/jobs/{job_id}/cancel", paths)
+        self.assertIn("/api/transcriptions/consents", paths)
+        self.assertIn("/api/transcriptions/consents/{consent_id}/revoke", paths)
 
 
 if __name__ == "__main__":
