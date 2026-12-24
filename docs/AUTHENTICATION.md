@@ -1,0 +1,28 @@
+# Authentication and session configuration
+
+The branch includes invite-only account creation, Argon2id password hashing, signed 12-hour session tokens, database-backed session revocation, HttpOnly session cookies, and double-submit CSRF protection.
+
+## Required server configuration
+
+- `DATABASE_URL`: PostgreSQL connection URL.
+- `AUTH_SECRET_KEY`: generate a unique random value with at least 32 characters; never commit it.
+- `APP_BASE_URL`: the canonical HTTPS application URL. This controls the Secure cookie attribute.
+- `REGISTRATION_INVITE_CODE`: a strong random invite code. If absent, registration is disabled.
+- `REDIS_URL`: required for distributed rate limiting in production. Without Redis, a process-local development fallback is used and is not suitable for multi-instance production.
+
+## Endpoints
+
+1. `GET /api/auth/csrf` obtains a CSRF token and sets the readable CSRF cookie.
+2. `POST /api/auth/register` creates an account only when a valid invite code is configured and supplied. Passwords must be 12–128 characters.
+3. `POST /api/auth/login` authenticates an existing account.
+4. `GET /api/auth/me` returns the authenticated account identifier and email.
+5. `POST /api/auth/logout` revokes the database session and clears both cookies.
+
+For register, login, and logout, send the CSRF cookie value in the `X-CSRF-Token` request header. The session cookie is HttpOnly and is never returned in JSON. The database stores only a SHA-256 digest of the signed session token, allowing server-side revocation.
+
+## Current limitations
+
+- Registration is invite-only but does not yet verify email ownership.
+- There is no password reset, MFA, administrator role, account deletion workflow, or user-facing sign-in UI.
+- Versioned project-manifest HTTP endpoints are protected by owner filtering and support safe local import, optimistic concurrency, history, and restore. Asset and provider-job HTTP endpoints are not yet exposed. Do not treat the existence of authentication endpoints as proof that all studio operations are protected.
+- Configure Redis before production use; the in-memory rate limiter is only a single-process fallback.

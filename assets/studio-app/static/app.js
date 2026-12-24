@@ -18,10 +18,12 @@ function setStatus(id,msg){
 }
 
 function persist(){
-    project.tracks=[
-        ...audioItems.map(x=>({name:x.name,type:'audio',duration:x.duration||0})),
-        ...videoItems.map(x=>({name:x.name,type:'video',duration:x.duration||0}))
-    ];
+    if(!project.cloudManifestOnly){
+        project.tracks=[
+            ...audioItems.map(x=>({name:x.name,type:'audio',duration:x.duration||0})),
+            ...videoItems.map(x=>({name:x.name,type:'video',duration:x.duration||0}))
+        ];
+    }
     project.lyrics=$('lyricsText').value;
     project.songTitle=$('songTitle').value;
     localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
@@ -228,6 +230,7 @@ function renderTakes(){
         const add=document.createElement('button');
         add.textContent='Add to audio editor';
         add.onclick=()=>{
+            project.cloudManifestOnly=false;
             audioItems.push({name:t.name,url:t.url,file:null,blob:t.blob,duration:0});
             renderTracks();
             nav('audio');
@@ -256,6 +259,7 @@ $('audioFiles').onchange=async e=>{
             });
         }catch{}
 
+        project.cloudManifestOnly=false;
         audioItems.push({name:file.name,url,file,duration});
     }
 
@@ -393,6 +397,7 @@ $('videoFiles').onchange=async e=>{
             metaVideo.onerror=()=>resolve(0);
         });
 
+        project.cloudManifestOnly=false;
         videoItems.push({name:file.name,file,url,duration});
     }
 
@@ -520,6 +525,9 @@ $('importProject').onchange=async e=>{
     try{
         const p=JSON.parse(await e.target.files[0].text());
         project=p;
+        project.cloudManifestOnly=false;
+        delete project.cloudId;
+        delete project.cloudVersion;
 
         $('lyricsText').value=p.lyrics||'';
         $('songTitle').value=p.songTitle||'';
@@ -548,6 +556,273 @@ function renderProjectInfo(){
     $('projectInfo').append(note);
 }
 
+/* LIVE PROVIDER STATUS — no secrets are returned by the backend */
+
+async function loadCapabilities(){
+    const container=$('aiCapabilities');
+    if(!container)return;
+    try{
+        const response=await fetch('/api/capabilities',{headers:{'Accept':'application/json'}});
+        if(!response.ok)throw Error('Provider status endpoint returned '+response.status);
+        const data=await response.json();
+        container.innerHTML='';
+        for(const item of (data.capabilities||[])){
+            const row=document.createElement('div');
+            row.className='capability-row';
+            const name=document.createElement('span');
+            name.textContent=item.capability.replaceAll('_',' ');
+            const state=document.createElement('b');
+            state.textContent=item.state.replaceAll('_',' ');
+            state.title=item.message||'';
+            row.append(name,state);
+            container.append(row);
+        }
+        if(!container.children.length)container.textContent='No provider capabilities reported.';
+    }catch(error){
+        container.textContent='Provider status unavailable: '+error.message;
+    }
+}
+
 /* RESTORE SAVED PROJECT */
 
 loadLocal();
+loadCapabilities();
+
+/* INVITE-ONLY ACCOUNT AND CLOUD PROJECT SYNC */
+
+function readCookie(name){
+    const prefix=name+'=';
+    const part=document.cookie.split(';').map(x=>x.trim()).find(x=>x.startsWith(prefix));
+    return part?decodeURIComponent(part.slice(prefix.length)):'';
+}
+
+async function csrfValue(){
+    let token=readCookie('rebirth_csrf');
+    if(token)return token;
+    const response=await fetch('/api/auth/csrf',{credentials:'same-origin'});
+    if(!response.ok)throw Error('Could not obtain a CSRF token.');
+    const data=await response.json();
+    return data.csrf_token||readCookie('rebirth_csrf');
+}
+
+async function studioApi(path,options={}){
+    const method=(options.method||'GET').toUpperCase();
+    const headers={...(options.headers||{})};
+    if(method!=='GET'){
+        headers['X-CSRF-Token']=await csrfValue();
+        if(options.body)headers['Content-Type']='application/json';
+    }
+    const response=await fetch(path,{...options,method,headers,credentials:'same-origin'});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw Error(data.detail||('Request failed ('+response.status+').'));
+    return data;
+}
+
+async function refreshAccount(){
+    const status=$('accountStatus');
+    if(!status)return;
+    try{
+        const user=await studioApi('/api/auth/me');
+        status.textContent='Signed in as '+user.email;
+        await loadCloudProjects();
+    }catch(error){
+        status.textContent='Not signed in. Cloud projects require an account.';
+        $('cloudProjects').textContent='Sign in to view private cloud projects.';
+    }
+}
+
+async function loadCloudProjects(){
+    const container=$('cloudProjects');
+    if(!container)return;
+    try{
+        const data=await studioApi('/api/projects');
+        container.replaceChildren();
+        const projects=data.projects||[];
+        if(!projects.length){
+            container.textContent='No cloud projects yet. Save the current project to create one.';
+            return;
+        }
+        for(const item of projects){
+            const row=document.createElement('div');
+            row.className='cloud-project-row';
+            const title=document.createElement('span');
+            title.textContent=item.title;
+            const open=document.createElement('button');
+            open.textContent='Open';
+            open.onclick=()=>openCloudProject(item.id);
+            const history=document.createElement('button');
+            history.textContent='History';
+            history.onclick=()=>showProjectHistory(item.id,row);
+            row.append(title,open,history);
+            container.append(row);
+        }
+    }catch(error){
+        container.textContent=error.message;
+    }
+}
+
+
+async function showProjectHistory(id,row){
+    const existing=row.nextElementSibling;
+    if(existing&&existing.classList.contains('project-history')){existing.remove();return;}
+    try{
+        const data=await studioApi('/api/projects/'+encodeURIComponent(id)+'/versions');
+        const panel=document.createElement('div');
+        panel.className='project-history';
+        const heading=document.createElement('strong');
+        heading.textContent='Saved versions';
+        panel.append(heading);
+        for(const item of (data.versions||[])){
+            const line=document.createElement('div');
+            line.className='project-history-row';
+            const label=document.createElement('span');
+            label.textContent='Version '+item.version+(item.created_at?' · '+new Date(item.created_at).toLocaleString():'');
+            const restore=document.createElement('button');
+            restore.textContent='Restore as latest';
+            restore.onclick=async()=>{
+                if(!confirm('Restore version '+item.version+'? This creates a new version and keeps all existing history.'))return;
+                try{
+                    const current=localStorage.getItem('rebirthStudioProject');
+                    if(current)localStorage.setItem('rebirthStudioPreviousLocalProject',current);
+                    const restored=await studioApi('/api/projects/'+encodeURIComponent(id)+'/restore/'+item.version,{method:'POST'});
+                    if(project.cloudId===id){
+                        project={...(restored.manifest||{}),cloudId:id,cloudVersion:restored.version,cloudManifestOnly:true};
+                        audioItems=[];videoItems=[];takes=[];
+                        $('lyricsText').value=project.lyrics||'';
+                        $('songTitle').value=project.songTitle||'';
+                        renderTracks();renderVideoTracks();
+                        localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
+                        setStatus('saveState','Restored cloud project version '+item.version);
+                    }
+                    await loadCloudProjects();
+                }catch(error){
+                    $('accountStatus').textContent='Version restore failed: '+error.message;
+                }
+            };
+            line.append(label,restore);
+            panel.append(line);
+        }
+        row.after(panel);
+    }catch(error){
+        $('accountStatus').textContent='Could not load project history: '+error.message;
+    }
+}
+
+async function openCloudProject(id){
+    if(!confirm('Open this cloud project? Your current local project will be backed up in this browser before switching.'))return;
+    try{
+        const current=localStorage.getItem('rebirthStudioProject');
+        if(current)localStorage.setItem('rebirthStudioPreviousLocalProject',current);
+        const data=await studioApi('/api/projects/'+encodeURIComponent(id));
+        project={...(data.manifest||{}),cloudId:data.id,cloudVersion:data.version,cloudManifestOnly:true};
+        audioItems=[];
+        videoItems=[];
+        takes=[];
+        $('lyricsText').value=project.lyrics||'';
+        $('songTitle').value=project.songTitle||'';
+        renderTracks();
+        renderVideoTracks();
+        localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
+        setStatus('saveState','Cloud manifest loaded; original media remains local');
+        renderProjectInfo();
+    }catch(error){
+        alert('Could not open cloud project: '+error.message);
+    }
+}
+
+async function saveCloudProject(){
+    try{
+        persist();
+        const manifest=JSON.parse(localStorage.getItem('rebirthStudioProject')||'{}');
+        const title=String(project.name||project.songTitle||'Untitled Project').slice(0,240);
+        const payload={title,manifest};
+        if(project.cloudId)payload.expected_version=project.cloudVersion||1;
+        const body=JSON.stringify(payload);
+        const path=project.cloudId?('/api/projects/'+encodeURIComponent(project.cloudId)):'/api/projects';
+        const data=await studioApi(path,{method:project.cloudId?'PUT':'POST',body});
+        project.cloudId=data.id;
+        project.cloudVersion=data.version;
+        localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
+        setStatus('saveState','Saved locally and to private cloud project storage');
+        $('accountStatus').textContent='Cloud save complete.';
+        await loadCloudProjects();
+    }catch(error){
+        $('accountStatus').textContent='Cloud save failed: '+error.message;
+    }
+}
+
+$('accountRegister').onclick=async()=>{
+    try{
+        await studioApi('/api/auth/register',{
+            method:'POST',
+            body:JSON.stringify({
+                email:$('accountEmail').value,
+                password:$('accountPassword').value,
+                invite_code:$('accountInvite').value
+            })
+        });
+        $('accountPassword').value='';
+        $('accountInvite').value='';
+        await refreshAccount();
+    }catch(error){
+        $('accountStatus').textContent='Registration failed: '+error.message;
+    }
+};
+
+$('accountLogin').onclick=async()=>{
+    try{
+        await studioApi('/api/auth/login',{
+            method:'POST',
+            body:JSON.stringify({
+                email:$('accountEmail').value,
+                password:$('accountPassword').value
+            })
+        });
+        $('accountPassword').value='';
+        await refreshAccount();
+    }catch(error){
+        $('accountStatus').textContent='Sign in failed: '+error.message;
+    }
+};
+
+$('accountLogout').onclick=async()=>{
+    try{
+        await studioApi('/api/auth/logout',{method:'POST'});
+        $('accountStatus').textContent='Signed out.';
+        $('cloudProjects').textContent='Sign in to view private cloud projects.';
+    }catch(error){
+        $('accountStatus').textContent='Sign out failed: '+error.message;
+    }
+};
+
+$('saveCloudProject').onclick=saveCloudProject;
+
+$('restoreLocalBackup').onclick=()=>{
+    const backup=localStorage.getItem('rebirthStudioPreviousLocalProject');
+    if(!backup){
+        alert('No previous local manifest backup is available.');
+        return;
+    }
+    if(!confirm('Restore the previous local project manifest? The current workspace manifest will be replaced.'))return;
+    try{
+        project=JSON.parse(backup);
+        project.cloudManifestOnly=true;
+        delete project.cloudId;
+        delete project.cloudVersion;
+        $('lyricsText').value=project.lyrics||'';
+        $('songTitle').value=project.songTitle||'';
+        audioItems=[];
+        videoItems=[];
+        takes=[];
+        renderTracks();
+        renderVideoTracks();
+        localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
+        setStatus('saveState','Previous local manifest restored; media files remain separate');
+        renderProjectInfo();
+    }catch(error){
+        alert('The saved local backup could not be restored: '+error.message);
+    }
+};
+
+
+refreshAccount();

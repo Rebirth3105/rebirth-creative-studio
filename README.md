@@ -26,3 +26,14 @@ Keep the browser tab open while recording. Use headphones to avoid feedback. For
 
 ## Deploying for phone/computer access
 Deploy the FastAPI app behind HTTPS on a server you control. Configure storage limits, authentication, upload validation, retention/deletion policy, rate limits, and a background job queue before exposing it publicly. Do not expose model/API secrets in browser JavaScript.
+
+## Provider architecture foundation
+
+The FastAPI backend exposes `GET /api/capabilities` with safe capability status. Provider contracts and job-state types are in `assets/studio-app/providers.py`. The branch contains real OpenAI Responses lyrics, ElevenLabs Music, and Runway PixVerse V7 adapters. A selected provider or API key is not proof of availability; the backend requires a live health check before worker execution. See [ARCHITECTURE.md](ARCHITECTURE.md), [provider research](docs/PROVIDER-RESEARCH.md), [authentication configuration](docs/AUTHENTICATION.md), and [server-side environment placeholders](assets/studio-app/.env.example).
+
+Run the unit tests from `assets/studio-app/` with:
+```bash
+python -m unittest discover -s tests -v
+```
+
+The repository now includes SQLAlchemy models and an Alembic initial migration for PostgreSQL, an S3-compatible private media-storage service, and Redis/RQ job queue and worker primitives. The storage service does not expose public routes until authenticated ownership checks are in place. To apply it, provision a PostgreSQL database, set `DATABASE_URL` as a server-side secret, then run `cd assets/studio-app && alembic upgrade head`. Authenticated, versioned project-manifest CRUD and local JSON import now use this schema; media asset endpoints are not connected yet. Invite-only authentication endpoints and owner-filtered project-manifest APIs are now present, but provider-job and media-asset ownership APIs are not. There is still no configured database, object-storage bucket, Redis service, or provider credentials. The OpenAI lyrics, ElevenLabs Music, and Runway text-to-video adapters are implemented but cannot be run until provider credentials/credits, cost approval, private S3 storage, and an authenticated job-creation path are configured. Do not expose it as a multi-user cloud project store until ownership checks and those services are implemented.
