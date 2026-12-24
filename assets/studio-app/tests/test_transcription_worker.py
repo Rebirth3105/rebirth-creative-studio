@@ -120,6 +120,29 @@ class TranscriptionWorkerTests(unittest.TestCase):
             self.assertAlmostEqual(float(saved.alignment_loss), 0.02)
             self.assertIsNotNone(saved.aligned_at)
 
+    def test_transcription_rejects_word_timings_beyond_source_duration(self):
+        async def fake_post(*args, **kwargs):
+            return {
+                "text": "hello",
+                "language_code": "en",
+                "words": [{"text": "hello", "start": 4.5, "end": 5.0}],
+            }
+
+        with patch.object(transcription_worker, "_provider_post", side_effect=fake_post):
+            self.assertEqual(transcription_worker.process_transcription_job(self.task_id), "FAILED")
+        with self.factory() as db:
+            task = db.get(TranscriptionJob, uuid.UUID(self.task_id))
+            self.assertEqual(task.state, "FAILED")
+            self.assertIsNone(task.transcript_id)
+
+    def test_character_validator_rejects_non_finite_timestamps(self):
+        for start, end in ((float("nan"), 0.2), (0.1, float("inf"))):
+            with self.subTest(start=start, end=end):
+                with self.assertRaises(ValueError):
+                    transcription_worker._validate_characters([
+                        {"text": "x", "start": start, "end": end},
+                    ])
+
     def test_missing_cost_approval_prevents_provider_request(self):
         with self.factory() as db:
             task = TranscriptionJob(
