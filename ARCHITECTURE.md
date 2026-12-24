@@ -52,7 +52,7 @@ These are code implementations, not proof that production services are provision
 | `GET /api/assets/{id}/download` | Obtain a five-minute signed download URL | Owner-filtered; requires configured private S3 |
 | `POST /api/render-video` | Existing FFmpeg concatenation | Still synchronous; not moved to RQ |
 
-Provider-job APIs are not yet connected to the full Lyrics Studio/Video Editor generation controls. There is no authenticated user-upload endpoint yet.
+Lyrics Studio now exposes cost-confirmed AI lyrics, instrumental, and full-song job controls; Video Editor exposes cost-confirmed Runway text-to-video controls. These actions require configured providers and infrastructure. There is no authenticated user-upload endpoint yet.
 
 ## Provider integration boundary
 
@@ -108,17 +108,17 @@ SQLAlchemy models and the initial Alembic migration define users, revocable sess
 |---|---|---|
 | Human microphone recording | WORKING (browser) | MediaRecorder captures actual microphone; recording remains browser-local |
 | Existing local template lyrics | WORKING (limited) | Deterministic English-only template; not AI |
-| AI lyrics | PARTIAL | OpenAI adapter and cost-confirmed job API; no configured key/model rates or real acceptance |
-| Instrumental generation | PARTIAL | ElevenLabs Music adapter/job API; effective plan pricing and real output not verified |
+| AI lyrics | PARTIAL | OpenAI adapter, cost-confirmed job API, and Lyrics Studio button; no configured key/model rates or real acceptance |
+| Instrumental generation | PARTIAL | ElevenLabs Music adapter, cost-confirmed job API, and Lyrics Studio control; effective plan pricing and real output not verified |
 | Melodic singing vocals | PARTIAL | Lyric-led full-song adapter only; no isolated vocals and no real output verified |
-| Full-song generation | PARTIAL | ElevenLabs Music composition-plan adapter; provider response not tested |
+| Full-song generation | PARTIAL | ElevenLabs Music composition-plan adapter and Lyrics Studio control; provider response not tested, output is a mixed song |
 | Audio import/playback | PARTIAL | Browser-local tracks and basic preview |
 | Multitrack editing/mixing | NOT IMPLEMENTED | No full DSP timeline, automation, bus routing, or effect chain |
 | WAV export | PARTIAL | Browser decoded-buffer export; limited to first track |
 | MP3 export/mastering | NOT IMPLEMENTED | No verified MP3 encoder or mastering chain |
 | Video import/preview | PARTIAL | Browser-local clips and simple ordering |
 | FFmpeg MP4 concatenation | PARTIAL | Synchronous request; no durable render worker |
-| Text-to-video | PARTIAL | Runway adapter, cost-confirmed job API and worker; no provider credentials, S3, Redis or real output test |
+| Text-to-video | PARTIAL | Runway adapter, cost-confirmed job API and Video Editor control; no provider credentials, S3, Redis or real output test |
 | Image-to-video | NOT IMPLEMENTED | No application workflow |
 | Audio-to-video/lip sync | NOT IMPLEMENTED | No provider workflow, consent capture, or synchronization validation |
 | Project manifest persistence | PARTIAL | Authenticated versioned PostgreSQL API and UI; no live database |
