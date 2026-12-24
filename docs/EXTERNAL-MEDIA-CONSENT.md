@@ -37,7 +37,7 @@ Private project storage permission and external AI processing authorization are 
 
 ### Server-side enforcement
 
-The provider job estimate/submission path checks consent for `audio_to_video` jobs before it proceeds. The check requires an active record matching the authenticated owner, exact asset ID, provider ID, purpose, current disclosure version/hash, and rights confirmation. A UI checkbox alone is not authorization. Consent for another provider, asset, or purpose does not satisfy the check.
+The API checks consent for `audio_to_video` jobs during estimate and submission. The worker checks again immediately before the provider transfer. The worker locks the job and consent rows while the provider's initial submission request is in flight; a concurrent revocation waits for that short transaction. If revocation commits first, the transfer is denied. If provider submission commits first, revocation applies to future submissions and cannot recall data already transferred. The check requires an active record matching the authenticated owner, same project, exact asset ID, provider ID, purpose, current disclosure version/hash, and rights confirmation. A UI checkbox alone is not authorization. Consent for another provider, asset, or purpose does not satisfy the check.
 
 There is currently no registered real audio-to-video provider adapter. Consequently, a consent record is only an auditable authorization foundation; it does not enable a generation job. The adapter registry will continue to return an unavailable response until a compatible real provider adapter is implemented and configured.
 
@@ -71,6 +71,7 @@ The consent tests cover:
 - explicit authorization and rights confirmation;
 - asset/provider/purpose scoping;
 - server-side job estimate denial without consent;
+- worker-side revalidation and refusal after consent revocation;
 - revocation preventing future use.
 
 They use SQLite and test-only database fixtures. They do not send real media to any external provider. Real audio-to-video generation, provider-side retention behavior, and end-to-end transfer cancellation remain unverified.
