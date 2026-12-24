@@ -9,6 +9,7 @@ from provider_adapters import build_provider_registry
 from auth_routes import router as auth_router
 from projects import router as projects_router
 from jobs import router as jobs_router
+from assets import router as assets_router
 import tempfile
 import subprocess
 import shutil
