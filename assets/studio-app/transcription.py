@@ -26,6 +26,18 @@ ALLOWED_TYPES = {"audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/m
 MAX_TRANSCRIPT_TEXT = 500_000
 
 
+def _valid_audio_signature(content_type: str, audio: bytes) -> bool:
+    signatures = {
+        "audio/mpeg": audio.startswith(b"ID3") or (len(audio) > 1 and audio[0] == 0xFF and (audio[1] & 0xE0) == 0xE0),
+        "audio/mp3": audio.startswith(b"ID3") or (len(audio) > 1 and audio[0] == 0xFF and (audio[1] & 0xE0) == 0xE0),
+        "audio/wav": audio.startswith(b"RIFF") and audio[8:12] == b"WAVE",
+        "audio/x-wav": audio.startswith(b"RIFF") and audio[8:12] == b"WAVE",
+        "audio/mp4": len(audio) > 8 and audio[4:8] == b"ftyp",
+        "audio/webm": audio.startswith(bytes.fromhex("1a45dfa3")),
+    }
+    return bool(signatures.get(content_type) and signatures[content_type](audio[:512]))
+
+
 def _api_key() -> str:
     return (os.getenv("AI_TRANSCRIPTION_API_KEY", "").strip()
             or os.getenv("ELEVENLABS_API_KEY", "").strip())
@@ -178,7 +190,7 @@ async def transcribe_audio(
         audio=audio, filename=filename, content_type=content_type,
     )
     text = str(result.get("text") or "").strip()
-    if not text or len(text) > MAX_TRANSCRIPT_TEXT:
+    if not text or len(text) > MAX_TRANSCRIPT_TEXT or not result.get("words"):
         db.rollback()
         raise HTTPException(502, "Speech provider returned an empty or oversized transcript.")
     try:
