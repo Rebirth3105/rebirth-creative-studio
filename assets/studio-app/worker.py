@@ -11,13 +11,21 @@ import uuid
 from decimal import Decimal
 from typing import Any
 
+from fastapi import HTTPException
+
 from database import build_engine, session_factory
-from models import Asset, LyricsRevision, ProviderJob as ProviderJobRecord, UsageRecord
+from models import Asset, LyricsRevision, ProviderJob as ProviderJobRecord, UsageRecord, User
+from assets import CONSENT_PURPOSE, require_external_media_consent
 from providers import Capability, JobState as AdapterJobState
 from provider_adapters import build_provider_registry
 
 
 _ENGINE = None
+
+
+class ExternalMediaConsentError(Exception):
+    """Raised when authorization is absent or revoked before provider transfer."""
+
 
 
 def _get_worker_engine():
@@ -125,11 +133,57 @@ def _is_cancelled(factory: Any, job_id: uuid.UUID) -> bool:
         return row is None or row.state == "CANCELLED"
 
 
+async def _submit_with_consent_lock(
+    job_id: uuid.UUID, adapter: Any, capability: Capability,
+    payload: dict[str, Any], factory: Any,
+):
+    if capability != Capability.AUDIO_TO_VIDEO:
+        return await adapter.submit(capability, payload)
+
+    # Hold the consent row lock only across the provider's initial submission.
+    # A concurrent revoke waits for this transaction: if revoke wins first,
+    # submission is denied; if submission wins first, revoke applies to future
+    # transfers and cannot retroactively recall data already sent.
+    with factory() as session:
+        job = session.query(ProviderJobRecord).filter(
+            ProviderJobRecord.id == job_id
+        ).with_for_update().first()
+        if job is None or job.state == "CANCELLED":
+            return None
+        try:
+            source_id = uuid.UUID(str((job.request_json or {}).get("source_asset_id", "")))
+        except ValueError as exc:
+            raise ExternalMediaConsentError("Audio-to-video job has no valid persisted source asset.") from exc
+        owner = session.get(User, job.owner_id)
+        asset = session.query(Asset).filter(
+            Asset.id == source_id,
+            Asset.owner_id == job.owner_id,
+            Asset.project_id == job.project_id,
+        ).first()
+        if owner is None or asset is None:
+            raise ExternalMediaConsentError("The audio source is not owned by this account and project.")
+        try:
+            require_external_media_consent(
+                session, owner, asset, job.provider, CONSENT_PURPOSE, lock=True,
+            )
+        except HTTPException as exc:
+            raise ExternalMediaConsentError(str(exc.detail)) from exc
+        try:
+            submitted = await adapter.submit(capability, payload)
+            session.commit()
+            return submitted
+        except Exception:
+            session.rollback()
+            raise
+
+
 async def _run_adapter(job_id: uuid.UUID, adapter: Any, capability: Capability,
                        payload: dict[str, Any], factory: Any) -> str:
     if _is_cancelled(factory, job_id):
         return "CANCELLED"
-    submitted = await adapter.submit(capability, payload)
+    submitted = await _submit_with_consent_lock(job_id, adapter, capability, payload, factory)
+    if submitted is None:
+        return "CANCELLED"
     provider_job_id = submitted.provider_job_id
     _record_usage(factory, job_id, dict(submitted.result or {}))
     state = submitted.state
@@ -260,6 +314,10 @@ def process_provider_job(job_id: str) -> str:
     _update_job(factory, parsed_id, state="RUNNING", error_code=None, error_message=None)
     try:
         return asyncio.run(_run_adapter(parsed_id, adapter, capability, payload, factory))
+    except ExternalMediaConsentError as exc:
+        _update_job(factory, parsed_id, state="FAILED", error_code="external_media_consent_required",
+                    error_message=str(exc))
+        return "FAILED"
     except Exception:
         _update_job(factory, parsed_id, state="FAILED", error_code="provider_request_failed",
                     error_message="The provider request failed. Check server diagnostics without exposing credentials.")
