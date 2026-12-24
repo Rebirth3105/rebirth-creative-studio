@@ -71,7 +71,7 @@ class ProviderJobApiTests(unittest.IsolatedAsyncioTestCase):
             "REGISTRATION_INVITE_CODE": self.INVITE,
             "APP_BASE_URL": "http://testserver",
             "AI_VIDEO_PROVIDER": "runway",
-            "AI_VIDEO_API_KEY": "test-provider-key",
+            "AI_VIDEO_API_KEY": "x" * 32,
             "AI_COST_ESTIMATE_MARGIN": "1.2",
         })
         self.env.start()
