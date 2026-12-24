@@ -70,7 +70,7 @@ def build_runway_request(payload: Mapping[str, Any]) -> dict[str, Any]:
 def build_runway_image_request(payload: Mapping[str, Any]) -> dict[str, Any]:
     prompt = str(payload.get("promptText") or payload.get("prompt") or "").strip()
     image_url = str(payload.get("_source_image_url") or "").strip()
-    if not image_url.startswith("https://") or len(image_url) > 8192:
+    if not image_url.startswith("https://") or len(image_url) > 2048:
         raise ValueError("A private, short-lived HTTPS source-image URL is required.")
     if not prompt or len(prompt.encode("utf-16-le")) // 2 > 1000:
         raise ValueError("Image-to-video prompt must contain 1–1000 UTF-16 code units.")
@@ -175,7 +175,7 @@ class RunwayTextToVideoAdapter:
                 f"{API_BASE}/{endpoint}", headers=self._headers(), json=request_body
             )
         if response.status_code != 200:
-            raise RuntimeError(f"Runway text-to-video API returned HTTP {response.status_code}.")
+            raise RuntimeError(f"Runway {capability.value} API returned HTTP {response.status_code}.")
         data = response.json()
         task_id = data.get("id")
         if not task_id:
