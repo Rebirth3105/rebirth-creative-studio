@@ -259,6 +259,27 @@ function renderTranscriptWords(words){
         row.append(seek,time);host.append(row);
     });
 }
+async function refreshTranscriptionConsent(){
+    const button=$('revokeTranscriptionConsent');
+    if(!button||!activeTranscript)return;
+    try{
+        const data=await studioApi('/api/transcriptions/consents');
+        const active=(data.consents||[]).find(item=>item.asset_id===activeTranscript.asset_id&&!item.revoked_at);
+        button.dataset.consentId=active?active.id:'';
+        button.disabled=!active;
+    }catch{button.disabled=true;}
+}
+$('revokeTranscriptionConsent').onclick=async()=>{
+    const button=$('revokeTranscriptionConsent'),id=button.dataset.consentId;
+    if(!id)return;
+    if(!confirm('Revoke ElevenLabs permission for future transcription and alignment requests on this source audio?'))return;
+    button.disabled=true;
+    try{
+        await studioApi('/api/transcriptions/consents/'+encodeURIComponent(id)+'/revoke',{method:'POST'});
+        $('transcriptionStatus').textContent='Provider consent revoked. Future transcription or alignment transfers for this audio are blocked until new consent is granted.';
+        button.dataset.consentId='';
+    }catch(error){$('transcriptionStatus').textContent='Could not revoke provider consent: '+error.message;button.disabled=false;}
+};
 function subtitleTime(value,comma=true){
     const ms=Math.max(0,Math.round(Number(value||0)*1000)),hours=Math.floor(ms/3600000),minutes=Math.floor(ms%3600000/60000),seconds=Math.floor(ms%60000/1000),millis=ms%1000;
     return String(hours).padStart(2,'0')+':'+String(minutes).padStart(2,'0')+':'+String(seconds).padStart(2,'0')+(comma?',':'.')+String(millis).padStart(3,'0');
@@ -321,6 +342,7 @@ $('runTranscription').onclick=async()=>{
         $('downloadTranscriptVtt').disabled=!(activeTranscript.words||[]).length;
         $('downloadTranscriptSrt').disabled=!(activeTranscript.words||[]).length;
         renderTranscriptWords(activeTranscript.words||[]);
+        await refreshTranscriptionConsent();
         status.textContent='Scribe v3 transcription saved. '+(activeTranscript.words||[]).length+' timestamped tokens; language '+(activeTranscript.language_code||'not detected')+'.';
     }catch(error){status.textContent='Transcription failed: '+error.message;}
     finally{button.disabled=false;}
@@ -361,6 +383,7 @@ $('alignTranscript').onclick=async()=>{
         const completed=await waitForTranscriptionJob(task.job_id,status);
         activeTranscript=await studioApi('/api/transcriptions/'+encodeURIComponent(completed.transcript_id));
         renderTranscriptWords(activeTranscript.words||[]);
+        await refreshTranscriptionConsent();
         $('downloadTranscriptVtt').disabled=!(activeTranscript.words||[]).length;
         $('downloadTranscriptSrt').disabled=!(activeTranscript.words||[]).length;
         status.textContent='Forced alignment completed. '+(activeTranscript.words||[]).length+' word timing records; alignment loss '+(activeTranscript.alignment_loss??'not supplied')+'.';
