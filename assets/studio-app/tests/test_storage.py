@@ -73,6 +73,51 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(client.kwargs["Body"].read(), body)
         self.assertEqual(result["size_bytes"], len(body))
 
+
+    def test_verify_uploaded_object_streams_hash_and_checks_magic_bytes(self):
+        import hashlib
+        from io import BytesIO
+        from storage import S3MediaStorage
+
+        content = b"ID3" + b"\x04\x00" + b"\x00" * 600
+
+        class FakeClient:
+            def head_object(self, **kwargs):
+                return {"ContentLength": len(content), "ContentType": "audio/mpeg"}
+
+            def get_object(self, **kwargs):
+                return {"Body": BytesIO(content)}
+
+        storage = S3MediaStorage(
+            config=S3Config(bucket="private-media", region="us-east-1"),
+            client=FakeClient(),
+        )
+        key = f"users/{uuid.uuid4()}/projects/unassigned/source_audio/file.mp3"
+        verified = storage.verify_uploaded_object(key, len(content), "audio/mpeg")
+        self.assertEqual(verified["sha256"], hashlib.sha256(content).hexdigest())
+        self.assertEqual(verified["size_bytes"], len(content))
+
+    def test_verify_uploaded_object_rejects_mismatched_media_signature(self):
+        from io import BytesIO
+        from storage import S3MediaStorage
+
+        content = b"<html>not audio</html>"
+
+        class FakeClient:
+            def head_object(self, **kwargs):
+                return {"ContentLength": len(content), "ContentType": "audio/mpeg"}
+
+            def get_object(self, **kwargs):
+                return {"Body": BytesIO(content)}
+
+        storage = S3MediaStorage(
+            config=S3Config(bucket="private-media", region="us-east-1"),
+            client=FakeClient(),
+        )
+        key = f"users/{uuid.uuid4()}/projects/unassigned/source_audio/file.mp3"
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            storage.verify_uploaded_object(key, len(content), "audio/mpeg")
+
     def test_invalid_owner_and_kind_are_rejected(self):
         with self.assertRaises(ValueError):
             make_object_key("../owner", None, "source_audio", "mp3")
