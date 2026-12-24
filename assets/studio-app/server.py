@@ -1,56 +1,344 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from pathlib import Path
-import tempfile, subprocess, shutil, os
+import tempfile
+import subprocess
+import shutil
+import re
 
 ROOT = Path(__file__).parent
-app = FastAPI(title="REBIRTH Creative Studio Local Backend")
-app.mount('/static', StaticFiles(directory=ROOT/'static'), name='static')
 
-@app.get('/', response_class=HTMLResponse)
+app = FastAPI(title="REBIRTH Creative Studio")
+
+app.mount(
+    "/static",
+    StaticFiles(directory=ROOT / "static"),
+    name="static"
+)
+
+
+# ---------------- HOME PAGE ----------------
+
+@app.get("/", response_class=HTMLResponse)
 def home():
-    return (ROOT/'index.html').read_text(encoding='utf-8')
+    return (ROOT / "index.html").read_text(encoding="utf-8")
 
-@app.get('/api/health')
+
+# ---------------- HEALTH CHECK ----------------
+
+@app.get("/api/health")
 def health():
-    ffmpeg = shutil.which('ffmpeg')
-    return {"status":"ok", "ffmpeg_available": bool(ffmpeg)}
+    ffmpeg = shutil.which("ffmpeg")
 
-@app.post('/api/render-video')
+    return {
+        "status": "ok",
+        "ffmpeg_available": bool(ffmpeg)
+    }
+
+
+# ---------------- FREE LYRICS GENERATOR ----------------
+
+class LyricsRequest(BaseModel):
+    theme: str = Field(default="Love and life", max_length=300)
+    genre: str = Field(default="Afrobeats", max_length=80)
+    language: str = Field(default="English", max_length=40)
+
+
+@app.post("/api/generate-lyrics")
+def generate_lyrics(request: LyricsRequest):
+
+    theme = re.sub(r"\s+", " ", request.theme).strip()
+    genre = request.genre.strip()
+    language = request.language.strip()
+
+    if not theme:
+        theme = "Love and life"
+
+    if language.lower() not in ["english", "en"]:
+        raise HTTPException(
+            status_code=400,
+            detail="The built-in free lyrics generator currently supports English only."
+        )
+
+    genre_key = genre.lower()
+
+    if "afro" in genre_key:
+        style = "afrobeats"
+        chorus_start = "Tonight we rise, let the rhythm take control"
+        mood = "dance, celebration and positive energy"
+
+    elif "gospel" in genre_key:
+        style = "gospel"
+        chorus_start = "I lift my voice, my heart belongs to You"
+        mood = "faith, hope and gratitude"
+
+    elif "hip" in genre_key or "rap" in genre_key:
+        style = "hip-hop"
+        chorus_start = "I came from the bottom, now I'm chasing my dreams"
+        mood = "ambition, confidence and determination"
+
+    elif "r&b" in genre_key or "soul" in genre_key:
+        style = "R&B"
+        chorus_start = "Come a little closer, let me show you how I feel"
+        mood = "romance, emotion and connection"
+
+    elif "reggae" in genre_key:
+        style = "reggae"
+        chorus_start = "Let the good vibes carry us away"
+        mood = "peace, freedom and positive energy"
+
+    else:
+        style = "pop"
+        chorus_start = "We're reaching for the stars tonight"
+        mood = "hope, dreams and inspiration"
+
+    title = theme.title()
+
+    lyrics = f"""
+TITLE: {title}
+
+GENRE: {genre}
+
+THEME: {theme}
+
+[INTRO]
+Oh yeah...
+Listen to the story.
+This one is for everyone who knows what it means to feel.
+Tonight, we bring the feeling alive.
+
+[VERSE 1]
+I remember the days when the road wasn't clear,
+Carrying my dreams through the doubt and the fear.
+Every little moment had a story to tell,
+Every time I stumbled, I learned to rise well.
+I've been thinking about {theme},
+Searching for a reason, trying to find my way.
+Through the silent nights and the bright new days,
+I keep moving forward, never losing my faith.
+
+[PRE-CHORUS]
+And when the world gets heavy,
+I won't let my spirit fall.
+There's a fire burning inside me,
+And I'm ready to give it all.
+
+[CHORUS]
+{chorus_start}
+{theme.title()}, that's the feeling in my soul.
+Let the whole world know, let the good times roll.
+{theme.title()}, we're never letting go.
+This is our moment, let the whole world know.
+
+[VERSE 2]
+Every new beginning starts with a choice,
+Every heart has a story, every dream has a voice.
+I've seen the rain, I've waited for the sun,
+But the journey isn't over, the best is yet to come.
+{theme.title()} is the message that I carry,
+A little bit of hope that nobody can bury.
+Whatever comes tomorrow, I'll be standing tall,
+With a heart full of courage, I'll give it my all.
+
+[PRE-CHORUS]
+And when the world gets heavy,
+I won't let my spirit fall.
+There's a fire burning inside me,
+And I'm ready to give it all.
+
+[CHORUS]
+{chorus_start}
+{theme.title()}, that's the feeling in my soul.
+Let the whole world know, let the good times roll.
+{theme.title()}, we're never letting go.
+This is our moment, let the whole world know.
+
+[BRIDGE]
+If the road gets rough, I'll keep believing.
+If the night gets dark, I'll keep on dreaming.
+Every step I take has a meaning.
+Every heartbeat tells me I'm still breathing.
+
+[FINAL CHORUS]
+{chorus_start}
+{theme.title()}, that's the feeling in my soul.
+Let the whole world know, let the good times roll.
+{theme.title()}, we're never letting go.
+This is our moment, let the whole world know.
+
+[OUTRO]
+Oh yeah...
+This is our story.
+This is our time.
+{theme.title()}...
+Forever in our hearts.
+"""
+
+    return {
+        "success": True,
+        "title": title,
+        "genre": genre,
+        "language": "English",
+        "provider": "local",
+        "model": "built-in-free-template",
+        "lyrics": lyrics.strip()
+    }
+
+
+# ---------------- VIDEO RENDERING ----------------
+
+@app.post("/api/render-video")
 async def render_video(files: list[UploadFile] = File(...)):
-    if not shutil.which('ffmpeg'):
-        raise HTTPException(503, 'FFmpeg is not installed on this server.')
+
+    if not shutil.which("ffmpeg"):
+        raise HTTPException(
+            503,
+            "FFmpeg is not installed on this server."
+        )
+
     if not files:
-        raise HTTPException(400, 'Upload at least one video file.')
-    # Conservative cap for this local starter; production hosting needs auth and stricter quotas.
+        raise HTTPException(
+            400,
+            "Upload at least one video file."
+        )
+
     if len(files) > 12:
-        raise HTTPException(413, 'Maximum 12 clips per render.')
-    with tempfile.TemporaryDirectory(prefix='rebirth-') as tmp:
-        paths=[]
+        raise HTTPException(
+            413,
+            "Maximum 12 clips per render."
+        )
+
+    with tempfile.TemporaryDirectory(prefix="rebirth-") as tmp:
+
+        paths = []
+
         for i, upload in enumerate(files):
-            suffix=Path(upload.filename or 'clip.mp4').suffix.lower()
-            if suffix not in {'.mp4','.mov','.m4v','.webm','.mkv'}:
-                raise HTTPException(415, f'Unsupported video type: {suffix}')
-            data=await upload.read()
-            if len(data)>250*1024*1024:
-                raise HTTPException(413, 'Each clip must be 250 MB or smaller.')
-            p=Path(tmp)/f'clip_{i:02d}{suffix}'
-            p.write_bytes(data); paths.append(p)
-        output=Path(tmp)/'rebirth-export.mp4'
-        # Normalize clips to a consistent 720p landscape sequence and concatenate.
-        normalized=[]
-        for i,p in enumerate(paths):
-            out=Path(tmp)/f'norm_{i:02d}.mp4'
-            cmd=['ffmpeg','-y','-i',str(p),'-vf',"scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p",'-c:v','libx264','-preset','veryfast','-crf','23','-c:a','aac','-b:a','128k','-ar','48000','-ac','2',str(out)]
-            run=subprocess.run(cmd,capture_output=True,text=True)
-            if run.returncode: raise HTTPException(422, 'FFmpeg could not decode a clip: '+run.stderr[-1200:])
+
+            suffix = Path(
+                upload.filename or "clip.mp4"
+            ).suffix.lower()
+
+            if suffix not in {
+                ".mp4",
+                ".mov",
+                ".m4v",
+                ".webm",
+                ".mkv"
+            }:
+                raise HTTPException(
+                    415,
+                    f"Unsupported video type: {suffix}"
+                )
+
+            data = await upload.read()
+
+            if len(data) > 250 * 1024 * 1024:
+                raise HTTPException(
+                    413,
+                    "Each clip must be 250 MB or smaller."
+                )
+
+            path = Path(tmp) / f"clip_{i:02d}{suffix}"
+            path.write_bytes(data)
+            paths.append(path)
+
+        output = Path(tmp) / "rebirth-export.mp4"
+
+        normalized = []
+
+        for i, path in enumerate(paths):
+
+            out = Path(tmp) / f"norm_{i:02d}.mp4"
+
+            command = [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(path),
+                "-vf",
+                "scale=1280:720:force_original_aspect_ratio=decrease,"
+                "pad=1280:720:(ow-iw)/2:(oh-ih)/2,"
+                "fps=30,format=yuv420p",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                str(out)
+            ]
+
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True
+            )
+
+            if result.returncode:
+                raise HTTPException(
+                    422,
+                    "FFmpeg could not decode a clip: "
+                    + result.stderr[-1200:]
+                )
+
             normalized.append(out)
-        listing=Path(tmp)/'concat.txt'
-        listing.write_text(''.join(f"file '{p.as_posix()}'\n" for p in normalized),encoding='utf-8')
-        run=subprocess.run(['ffmpeg','-y','-f','concat','-safe','0','-i',str(listing),'-c','copy','-movflags','+faststart',str(output)],capture_output=True,text=True)
-        if run.returncode: raise HTTPException(422,'FFmpeg concat failed: '+run.stderr[-1200:])
-        # Copy out of temporary directory before response cleanup.
-        persistent=ROOT/'exports'; persistent.mkdir(exist_ok=True)
-        final=persistent/'rebirth-video-export.mp4'; shutil.copy2(output,final)
-    return FileResponse(final, media_type='video/mp4', filename='rebirth-video-export.mp4', background=None)
+
+        listing = Path(tmp) / "concat.txt"
+
+        listing.write_text(
+            "".join(
+                f"file '{path.as_posix()}'\n"
+                for path in normalized
+            ),
+            encoding="utf-8"
+        )
+
+        result = subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(listing),
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                str(output)
+            ],
+            capture_output=True,
+            text=True
+        )
+
+        if result.returncode:
+            raise HTTPException(
+                422,
+                "FFmpeg concat failed: "
+                + result.stderr[-1200:]
+            )
+
+        persistent = ROOT / "exports"
+        persistent.mkdir(exist_ok=True)
+
+        final = persistent / "rebirth-video-export.mp4"
+
+        shutil.copy2(output, final)
+
+    return FileResponse(
+        final,
+        media_type="video/mp4",
+        filename="rebirth-video-export.mp4"
+    )
