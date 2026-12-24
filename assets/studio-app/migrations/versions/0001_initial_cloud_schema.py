@@ -22,6 +22,18 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )
     op.create_table(
+        "user_sessions",
+        sa.Column("id", sa.Uuid(), primary_key=True),
+        sa.Column("user_id", sa.Uuid(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("token_sha256", sa.String(64), nullable=False),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("revoked_at", sa.DateTime(timezone=True)),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column("last_seen_at", sa.DateTime(timezone=True)),
+        sa.UniqueConstraint("token_sha256", name="uq_user_sessions_token_hash"),
+    )
+    op.create_index("ix_user_sessions_user_expires", "user_sessions", ["user_id", "expires_at"])
+    op.create_table(
         "projects",
         sa.Column("id", sa.Uuid(), primary_key=True),
         sa.Column("owner_id", sa.Uuid(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
@@ -143,4 +155,6 @@ def downgrade() -> None:
     op.drop_table("assets")
     op.drop_index("ix_projects_owner_updated", table_name="projects")
     op.drop_table("projects")
+    op.drop_index("ix_user_sessions_user_expires", table_name="user_sessions")
+    op.drop_table("user_sessions")
     op.drop_table("users")
