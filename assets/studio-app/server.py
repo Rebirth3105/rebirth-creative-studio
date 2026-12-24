@@ -12,7 +12,7 @@ from auth_routes import router as auth_router, get_current_user, require_csrf, _
 from projects import router as projects_router
 from jobs import router as jobs_router
 from assets import router as assets_router
-from transcription import router as transcription_router
+from transcription import router as transcription_router, _api_key as speech_api_key
 from startup_config import validate_startup_configuration
 import tempfile
 import subprocess
@@ -77,7 +77,36 @@ def health():
 @app.get("/api/capabilities")
 def provider_capabilities():
     """Expose provider configuration state without exposing credentials."""
-    return {"capabilities": build_provider_registry().status()}
+    rows = [
+        item for item in build_provider_registry().status()
+        if item["capability"] not in {"transcription", "alignment"}
+    ]
+    for capability, provider_env, operation in (
+        ("transcription", "AI_TRANSCRIPTION_PROVIDER", "transcription"),
+        ("alignment", "AI_ALIGNMENT_PROVIDER", "alignment"),
+    ):
+        provider = os.getenv(provider_env, "elevenlabs").strip().lower() or "elevenlabs"
+        credential_present = bool(speech_api_key(operation))
+        if provider != "elevenlabs":
+            state = "adapter_unavailable"
+            message = "No compatible adapter is installed for the selected speech-processing provider."
+        elif not credential_present:
+            state = "missing_credentials"
+            message = "ElevenLabs is selected, but its server-side speech-processing credential is missing."
+        else:
+            state = "configured_unverified"
+            message = "The dedicated ElevenLabs speech workflow is installed. Live health, pricing, private storage, database and worker readiness are still required."
+        rows.append({
+            "capability": capability,
+            "provider": provider,
+            "state": state,
+            "configured": provider == "elevenlabs",
+            "credential_present": credential_present,
+            "available": False,
+            "message": message,
+            "supported_capabilities": [capability] if provider == "elevenlabs" else [],
+        })
+    return {"capabilities": rows}
 
 
 # ---------------- FREE LYRICS GENERATOR ----------------
