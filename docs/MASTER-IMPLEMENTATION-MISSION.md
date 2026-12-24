@@ -132,3 +132,22 @@ A failed or unrun test must remain visibly failed or pending. Do not convert mis
 - ElevenLabs Forced Alignment: https://elevenlabs.io/docs/api-reference/forced-alignment/create
 - Runway Image-to-Video: https://docs.dev.runwayml.com/guides/using-the-api/
 - Runway API endpoint reference: https://dev.runway.com/endpoints/image_to_video
+
+
+## Speech-to-text and forced alignment hardening (2026-12-24)
+
+The existing dedicated transcription subsystem is retained as the single source of truth: `transcription.py`, `transcription_worker.py`, `Transcript`/`TranscriptionJob` database records, and the Audio Editor UI. No parallel generic transcription job implementation is kept.
+
+- Upgraded transcription requests to ElevenLabs **Scribe v3** with native word-level timestamps and speaker diarization.
+- Preserved the dedicated durable RQ worker and transcript persistence workflow.
+- Added server-side audio-duration probing through `ffprobe`; browser-supplied duration is not used for billing.
+- Added fail-closed per-minute pricing and explicit approval for each metered operation:
+  - `ELEVENLABS_STT_COST_PER_MINUTE_USD`
+  - `ELEVENLABS_ALIGNMENT_COST_PER_MINUTE_USD`
+  - `AI_COST_ESTIMATE_MARGIN`
+- Added a two-step UI confirmation flow. The first request returns the server-calculated duration and estimate without storing the source or contacting ElevenLabs. A second request is required after explicit approval.
+- Forced alignment re-reads the private source asset, probes its duration server-side, and requires a separate cost approval before queueing.
+- Preserved owner/project scoping, provider consent records, consent locking before transfer, idempotency, durable job status, and failure recovery.
+- Transcript edits invalidate prior timings; the editor now re-runs the actual ElevenLabs forced-alignment endpoint to refresh word and character timings. VTT/SRT export uses the returned word timings.
+
+**Status:** IMPLEMENTED in code; contract and worker tests cover timestamp validation, durable persistence, consent revocation, and cost-estimator behavior. CI verification is pending. No live provider request or paid call was made. Production acceptance still requires a configured ElevenLabs key with Speech-to-Text, Forced Alignment and Models permissions; configured effective rates; PostgreSQL, Redis/RQ, private S3 storage, and `ffprobe`; plus a real transcript and alignment artifact inspection. Provider cost estimates use operator-supplied rates and a margin; actual billing may differ.
