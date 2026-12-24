@@ -132,3 +132,16 @@ A failed or unrun test must remain visibly failed or pending. Do not convert mis
 - ElevenLabs Forced Alignment: https://elevenlabs.io/docs/api-reference/forced-alignment/create
 - Runway Image-to-Video: https://docs.dev.runwayml.com/guides/using-the-api/
 - Runway API endpoint reference: https://dev.runway.com/endpoints/image_to_video
+
+
+## Speech-to-text implementation update (2026-12-24)
+
+- Implemented an ElevenLabs Scribe v3 adapter using the official `POST /v1/speech-to-text` multipart endpoint with `timestamps_granularity=word`, optional language selection and speaker diarization.
+- Added strict response validation for transcript text, token types, monotonic start times, non-negative intervals, and audio-duration bounds. Spacing and audio-event tokens are preserved; native word timestamps are not relabelled as forced alignment.
+- Added a durable job flow using the existing authenticated job queue, source-asset ownership/project checks, private S3 object reads, and private JSON transcript artifacts.
+- Added provider-, asset-, and purpose-specific consent for `speech_to_text`. Consent is recorded server-side, checked during estimate/submission, and rechecked under a row lock immediately before transfer. Revocation is supported by the existing consent endpoint.
+- Added fail-closed pricing using `ELEVENLABS_STT_COST_PER_MINUTE_USD`; no provider submission is allowed without configured pricing and explicit cost confirmation.
+- Connected the Audio Editor transcription panel to private upload, estimate/approval, durable job polling, transcript retrieval, word timing display, VTT/SRT export, and versioned private transcript edit uploads.
+- Added contract tests for valid word/spacing/event tokens, malformed response data, out-of-order and out-of-bounds timestamps, and private JSON artifact storage.
+
+**Status:** IMPLEMENTED in code; contract tests added. Not yet CI-verified or live-provider verified. No ElevenLabs API key was used and no paid transcription request was made. Corrected-text forced alignment remains NOT IMPLEMENTED; Scribe's native word timestamps are the only timing source currently available. The user-provided browser duration is currently used for the cost estimate; server-side media-duration probing must be completed before treating metered-cost protection as production-grade. Live S3, worker, consent-revocation race, browser editor, and real transcript artifact verification remain outstanding.
