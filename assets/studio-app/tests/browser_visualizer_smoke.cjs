@@ -61,6 +61,28 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     // Audio Editor is hidden while the dashboard is active; wait for the
     // imported track to exist in the DOM, then navigate to the visible video view.
     await page.locator('#audioTracks .track').waitFor({ state: 'attached' });
+
+    // Verify the Audio Editor uses one project clock for its tracks and
+    // synchronizes word-level transcript seeking/highlighting with playback.
+    await page.locator('[data-view="audio"]').click();
+    await page.evaluate(() => {
+      activeTranscript = { words: [
+        { text: 'timeline', start: 0.35, end: 0.9 },
+        { text: 'sync', start: 1.0, end: 1.5 }
+      ] };
+      renderTranscriptWords(activeTranscript.words);
+    });
+    await page.locator('.transcript-word-seek').first().click();
+    const seekValue = await page.locator('#timelineScrubber').inputValue();
+    assert(Math.abs(Number(seekValue) - 0.35) < 0.05, `Transcript word did not seek the timeline: ${seekValue}`);
+    await page.locator('#playAll').click();
+    await page.waitForTimeout(550);
+    const playbackPosition = Number(await page.locator('#timelineScrubber').inputValue());
+    assert(playbackPosition > 0.45, `Timeline clock did not advance during playback: ${playbackPosition}`);
+    assert(await page.locator('.transcript-word.active-word').count() === 1,
+      'Transcript did not highlight the word active at the current playback position');
+    await page.locator('#playAll').click();
+
     await page.locator('[data-go="video"]').first().click();
     await page.locator('#visualizerAudio').evaluate(audio => new Promise((resolve, reject) => {
       if (Number.isFinite(audio.duration) && audio.duration > 3) return resolve();
