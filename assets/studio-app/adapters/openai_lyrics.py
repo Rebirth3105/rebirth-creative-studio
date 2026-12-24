@@ -112,7 +112,10 @@ class OpenAIResponsesLyricsAdapter:
             async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=5.0)) as client:
                 response = await client.get(f"{API_BASE}/models", headers={"Authorization": f"Bearer {key}"})
             if response.status_code == 200:
-                return ProviderHealth(True, "OpenAI API authentication succeeded.")
+                available = {item.get("id") for item in response.json().get("data", [])}
+                if model in available:
+                    return ProviderHealth(True, "OpenAI API authentication and configured model check succeeded.")
+                return ProviderHealth(False, "Configured OpenAI lyrics model is not available to this API project.")
             return ProviderHealth(False, "OpenAI API health check was rejected.")
         except httpx.HTTPError:
             return ProviderHealth(False, "OpenAI API health check could not connect.")
