@@ -166,7 +166,7 @@ def csrf_token(response: Response, request: Request):
 
 @router.post("/register")
 def register(body: RegisterRequest, request: Request, response: Response,
-             db: Session = Depends(get_session)):
+             db: Session = Depends(get_auth_db)):
     _rate_limit(request, "register", limit=5)
     require_csrf(request)
     invite = os.getenv("REGISTRATION_INVITE_CODE", "")
@@ -189,7 +189,7 @@ def register(body: RegisterRequest, request: Request, response: Response,
 
 @router.post("/login")
 def login(body: LoginRequest, request: Request, response: Response,
-          db: Session = Depends(get_session)):
+          db: Session = Depends(get_auth_db)):
     _rate_limit(request, "login", limit=10)
     require_csrf(request)
     email = _email(body.email)
@@ -202,7 +202,7 @@ def login(body: LoginRequest, request: Request, response: Response,
 
 @router.post("/logout")
 def logout(request: Request, response: Response, user: User = Depends(get_current_user),
-           db: Session = Depends(get_session)):
+           db: Session = Depends(get_auth_db)):
     require_csrf(request)
     token = request.cookies.get(SESSION_COOKIE, "")
     try:
