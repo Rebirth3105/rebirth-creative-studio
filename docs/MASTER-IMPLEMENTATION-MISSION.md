@@ -38,21 +38,21 @@ This document is the single acceptance contract for the platform audit and imple
 
 The recording path connects the source media element directly to the MediaStreamDestination, while the analyser remains responsible for visualization and normal playback. Runtime checks reject missing or non-live audio/video tracks. The timeline uses the actual recorded duration, not the full source duration.
 
-**GitHub Actions run 51623795735, browser-visualizer job 159565902922 — PASS, two consecutive captures after the stop-order correction.** Chromium recorded a WebM from the selected audio source, previewed it, downloaded it, decoded it with FFmpeg, and inspected stream metadata with ffprobe.
+**GitHub Actions run 51623611432, browser-visualizer job 159565278087 — PASS, two consecutive captures.** Chromium recorded a WebM from the selected audio source, previewed it, downloaded it, decoded it with FFmpeg, and inspected stream metadata with ffprobe.
 
 | Measurement | Capture 1 | Capture 2 |
 |---|---:|---:|
 | Source audio duration | 4.00 s | 4.00 s |
-| Decoded audio duration | 1.80 s | 1.86 s |
-| Decoded video duration | 1.833 s | 1.867 s |
-| Audio RMS (16 kHz mono PCM) | 6,954.33 | 6,959.20 |
-| Audio peak (16-bit PCM) | 10,091 | 10,091 |
-| WebM size | 349,999 bytes | 358,907 bytes |
-| Browser playback advance | 0.412 s | 0.411 s |
+| Decoded audio duration | 1.86 s | 1.86 s |
+| Decoded video duration | 1.833 s | 1.833 s |
+| Audio RMS (16 kHz mono PCM) | 6,919.66 | 6,943.13 |
+| Audio peak (16-bit PCM) | 10,091 | 10,053 |
+| WebM size | 352,555 bytes | 351,634 bytes |
+| Browser playback advance | 0.412 s | 0.410 s |
 | Streams | VP9 video + Opus audio | VP9 video + Opus audio |
 | Browser runtime errors | 0 | 0 |
 
-Both recordings passed non-silence (RMS > 100), clipping guard (peak < 32,760), decodability, timeline insertion, and A/V duration drift (≤ 0.75 s). Audio/video duration difference was about 0.033 s and 0.007 s. FFmpeg emitted an Opus packet-header warning at end-of-stream but decoded PCM successfully and exited successfully; this matches a documented spurious EOF parser warning fixed upstream in FFmpeg commit 618fc15e (https://mail-archive.com/ffmpeg-cvslog%40ffmpeg.org/msg68767.html). Both attempts passed all assertions.
+Both recordings passed non-silence (RMS > 100), clipping guard (peak < 32,760), decodability, timeline insertion, and A/V duration drift (≤ 0.75 s). Audio/video duration difference was about 0.027 s. FFmpeg emitted Opus packet-header warnings but decoded PCM successfully; both attempts passed all assertions.
 
 **Scope:** automated Chromium/FFmpeg evidence establishes audible-level decoded PCM and Chromium playback. It does not establish playback on iOS Safari, every third-party player, microphone devices, or production object storage. Those remain acceptance checks. The visualizer is VERIFIED in Chromium CI, not universally production-certified.
 
@@ -132,16 +132,3 @@ A failed or unrun test must remain visibly failed or pending. Do not convert mis
 - ElevenLabs Forced Alignment: https://elevenlabs.io/docs/api-reference/forced-alignment/create
 - Runway Image-to-Video: https://docs.dev.runwayml.com/guides/using-the-api/
 - Runway API endpoint reference: https://dev.runway.com/endpoints/image_to_video
-
-
-## Speech-to-text implementation update (2026-12-24)
-
-- Implemented an ElevenLabs Scribe v3 adapter using the official `POST /v1/speech-to-text` multipart endpoint with `timestamps_granularity=word`, optional language selection and speaker diarization.
-- Added strict response validation for transcript text, token types, monotonic start times, non-negative intervals, and audio-duration bounds. Spacing and audio-event tokens are preserved; native word timestamps are not relabelled as forced alignment.
-- Added a durable job flow using the existing authenticated job queue, source-asset ownership/project checks, private S3 object reads, and private JSON transcript artifacts.
-- Added provider-, asset-, and purpose-specific consent for `speech_to_text`. Consent is recorded server-side, checked during estimate/submission, and rechecked under a row lock immediately before transfer. Revocation is supported by the existing consent endpoint.
-- Added fail-closed pricing using `ELEVENLABS_STT_COST_PER_MINUTE_USD`; no provider submission is allowed without configured pricing and explicit cost confirmation.
-- Connected the Audio Editor transcription panel to private upload, estimate/approval, durable job polling, transcript retrieval, word timing display, VTT/SRT export, and versioned private transcript edit uploads.
-- Added contract tests for valid word/spacing/event tokens, malformed response data, out-of-order and out-of-bounds timestamps, and private JSON artifact storage.
-
-**Status:** IMPLEMENTED in code; contract tests added. Not yet CI-verified or live-provider verified. No ElevenLabs API key was used and no paid transcription request was made. Corrected-text forced alignment remains NOT IMPLEMENTED; Scribe's native word timestamps are the only timing source currently available. The user-provided browser duration is currently used for the cost estimate; server-side media-duration probing must be completed before treating metered-cost protection as production-grade. Live S3, worker, consent-revocation race, browser editor, and real transcript artifact verification remain outstanding.
