@@ -214,6 +214,8 @@ def cancel_job(job_id: str, request: Request, user: User = Depends(get_current_u
         raise HTTPException(404, "Job not found.")
     if row.state in TERMINAL_STATES:
         return _safe_result(row)
+    if row.state == "VALIDATING":
+        raise HTTPException(409, "The worker is validating the request. Cancellation is available before submission or for supported running tasks.")
     if row.state == "RUNNING" and row.provider != "runway":
         raise HTTPException(409, "This provider call cannot be interrupted after submission.")
     row.state = "CANCELLED"
