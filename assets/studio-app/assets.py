@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -86,6 +86,27 @@ def create_upload_intent(body: UploadIntentRequest, request: Request,
         raise HTTPException(503, "MAX_USER_STORAGE_BYTES must be a positive integer.")
     if quota <= 0:
         raise HTTPException(503, "MAX_USER_STORAGE_BYTES must be a positive integer.")
+    try:
+        storage = S3MediaStorage()
+        storage.assert_ready()
+    except Exception:
+        raise HTTPException(503, "Private media storage is unavailable.")
+
+    expired_before = datetime.now(timezone.utc) - timedelta(minutes=15)
+    expired = db.query(Asset).filter(
+        Asset.owner_id == user.id,
+        Asset.status == "PENDING_UPLOAD",
+        Asset.created_at < expired_before,
+    ).all()
+    for stale in expired:
+        try:
+            storage.delete(stale.storage_key)
+            db.delete(stale)
+        except Exception:
+            continue
+    if expired:
+        db.commit()
+
     used = db.query(func.coalesce(func.sum(Asset.size_bytes), 0)).filter(
         Asset.owner_id == user.id,
         Asset.status.in_(["READY", "PENDING_UPLOAD"]),
@@ -94,8 +115,6 @@ def create_upload_intent(body: UploadIntentRequest, request: Request,
         raise HTTPException(413, "This upload exceeds the configured user storage quota.")
 
     try:
-        storage = S3MediaStorage()
-        storage.assert_ready()
         signed = storage.create_upload_form(
             owner_id=str(user.id),
             project_id=str(project.id),
@@ -150,6 +169,12 @@ def complete_upload(asset_id: str, request: Request,
         created = created.replace(tzinfo=timezone.utc)
     expiry = int((asset.metadata_json or {}).get("upload_expires_seconds", 900))
     if (datetime.now(timezone.utc) - created).total_seconds() > expiry:
+        try:
+            S3MediaStorage().delete(asset.storage_key)
+        except Exception:
+            pass
+        db.delete(asset)
+        db.commit()
         raise HTTPException(410, "Upload intent expired. Create a new upload intent.")
 
     try:
