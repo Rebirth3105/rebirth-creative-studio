@@ -1,0 +1,58 @@
+import unittest
+
+from sqlalchemy import UniqueConstraint
+
+from database import normalize_database_url
+from models import Asset, Base, ConsentRecord, LyricsRevision, Project, ProviderJob, UsageRecord
+
+
+class DatabaseSchemaTests(unittest.TestCase):
+    def test_all_persistence_tables_are_declared(self):
+        expected = {
+            "users", "projects", "assets", "lyrics_revisions",
+            "provider_jobs", "consent_records", "usage_records", "export_records",
+        }
+        self.assertEqual(set(Base.metadata.tables), expected)
+
+    def test_original_asset_reference_is_restrictive(self):
+        fk = next(iter(Asset.__table__.c.original_asset_id.foreign_keys))
+        self.assertEqual(fk.ondelete, "RESTRICT")
+
+    def test_provider_jobs_have_owner_scoped_idempotency(self):
+        constraints = ProviderJob.__table__.constraints
+        self.assertTrue(any(
+            isinstance(item, UniqueConstraint)
+            and set(item.columns.keys()) == {"owner_id", "idempotency_key"}
+            for item in constraints
+        ))
+
+    def test_lyrics_revisions_are_versioned_per_project(self):
+        constraints = LyricsRevision.__table__.constraints
+        self.assertTrue(any(
+            isinstance(item, UniqueConstraint)
+            and set(item.columns.keys()) == {"project_id", "revision_number"}
+            for item in constraints
+        ))
+
+    def test_consent_is_provider_and_purpose_specific(self):
+        self.assertIn("provider", ConsentRecord.__table__.c)
+        self.assertIn("purpose", ConsentRecord.__table__.c)
+        self.assertIn("revoked_at", ConsentRecord.__table__.c)
+
+    def test_usage_tracks_estimate_and_actual_cost_separately(self):
+        self.assertIn("estimated_cost", UsageRecord.__table__.c)
+        self.assertIn("actual_cost", UsageRecord.__table__.c)
+
+    def test_postgres_urls_are_normalized(self):
+        self.assertEqual(
+            normalize_database_url("postgres://user:pass@db.example/app"),
+            "postgresql+psycopg://user:pass@db.example/app",
+        )
+
+    def test_non_postgres_urls_are_rejected(self):
+        with self.assertRaises(ValueError):
+            normalize_database_url("sqlite:///tmp/test.db")
+
+
+if __name__ == "__main__":
+    unittest.main()
