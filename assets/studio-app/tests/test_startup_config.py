@@ -28,6 +28,11 @@ class StartupConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "AI_USER_DAILY_BUDGET_USD"):
             validate_startup_configuration({"AI_USER_DAILY_BUDGET_USD": "0"})
 
+
+    def test_cors_rejects_wildcard_origins_with_credentials(self):
+        with self.assertRaisesRegex(ValueError, "wildcard"):
+            validate_startup_configuration({"ALLOWED_ORIGINS": "*"})
+
     def test_s3_credentials_must_be_a_pair(self):
         with self.assertRaisesRegex(ValueError, "configured together"):
             validate_startup_configuration({"S3_ACCESS_KEY_ID": "x" * 24})
