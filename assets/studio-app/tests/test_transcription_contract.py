@@ -3,6 +3,8 @@ import unittest
 from decimal import Decimal
 from unittest.mock import patch
 
+import server
+
 from transcription import _valid_audio_signature, _validate_words, _estimate_metered_cost
 from transcription import router
 
@@ -79,6 +81,20 @@ class TranscriptionContractTests(unittest.TestCase):
         }, clear=True):
             with self.assertRaises(Exception):
                 _estimate_metered_cost(60, "transcribe")
+
+    def test_capability_status_reports_dedicated_speech_workflows(self):
+        with patch.dict(os.environ, {
+            "AI_TRANSCRIPTION_PROVIDER": "elevenlabs",
+            "AI_TRANSCRIPTION_API_KEY": "test-transcription-key",
+            "AI_ALIGNMENT_PROVIDER": "elevenlabs",
+            "AI_ALIGNMENT_API_KEY": "test-alignment-key",
+        }, clear=True):
+            rows = server.provider_capabilities()["capabilities"]
+        for capability in ("transcription", "alignment"):
+            row = next(item for item in rows if item["capability"] == capability)
+            self.assertEqual(row["state"], "configured_unverified")
+            self.assertFalse(row["available"])
+            self.assertNotIn("test-", repr(row))
 
     def test_transcription_routes_are_registered(self):
         paths = {route.path for route in router.routes}
