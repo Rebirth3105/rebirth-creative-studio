@@ -66,6 +66,8 @@ def _provider_call_with_consent(factory, owner_id, asset_id, path, data, audio, 
             ConsentRecord.revoked_at.is_(None),
             ConsentRecord.rights_confirmed.is_(True),
         ).order_by(ConsentRecord.granted_at.desc()).with_for_update().first()
+        if consent is None:
+            raise PermissionError("Explicit ElevenLabs processing consent is missing or revoked.")
         result = asyncio.run(_provider_post(
             path, data=data, audio=audio, filename=filename, content_type=content_type,
         ))
