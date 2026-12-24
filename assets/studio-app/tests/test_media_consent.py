@@ -14,6 +14,7 @@ from sqlalchemy.pool import StaticPool
 
 from assets import (
     CONSENT_PURPOSE,
+    IMAGE_CONSENT_PURPOSE,
     CONSENT_POLICIES,
     _consent_disclosure,
     require_external_media_consent,
@@ -57,6 +58,7 @@ class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
             "REGISTRATION_INVITE_CODE": "invite-" + "d" * 32,
             "APP_BASE_URL": "http://testserver",
             "AI_AUDIO_TO_VIDEO_PROVIDER": "runway",
+            "AI_IMAGE_TO_VIDEO_PROVIDER": "runway",
         })
         self.env.start()
         csrf = (await self.client.get("/api/auth/csrf")).json()["csrf_token"]
@@ -256,6 +258,54 @@ class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
                 {"source_asset_id": str(self.asset_id)}, self.factory,
             )
         self.assertEqual(adapter.calls, 1)
+
+    async def test_image_consent_is_separate_and_bound_to_source_image(self):
+        policy_response = await self.client.get(
+            "/api/assets/consent-policies?purpose=image_to_video"
+        )
+        self.assertEqual(policy_response.status_code, 200)
+        policy = policy_response.json()["providers"][0]
+        self.assertEqual(policy["purpose"], IMAGE_CONSENT_PURPOSE)
+        self.assertIn("source image", policy["consent_text"].lower())
+
+        with self.factory() as db:
+            image = Asset(
+                id=uuid.uuid4(), owner_id=self.user.id, project_id=self.project_id,
+                kind="source_image",
+                storage_key=f"users/{self.user.id}/test/source.jpg",
+                mime_type="image/jpeg", size_bytes=2048,
+                sha256="c" * 64, status="READY",
+            )
+            db.add(image); db.commit()
+            image_id = image.id
+            owner = db.query(User).filter_by(id=self.user.id).one()
+            with self.assertRaises(HTTPException) as no_consent:
+                require_external_media_consent(db, owner, image, "runway", IMAGE_CONSENT_PURPOSE)
+            self.assertEqual(no_consent.exception.status_code, 403)
+
+        csrf = self.client.cookies.get("rebirth_csrf")
+        granted = await self.client.post(
+            "/api/assets/consents",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "asset_id": str(image_id), "provider": "runway",
+                "purpose": IMAGE_CONSENT_PURPOSE,
+                "consent_text_version": policy["consent_text_version"],
+                "rights_confirmed": True, "authorize_external_processing": True,
+            },
+        )
+        self.assertEqual(granted.status_code, 200, granted.text)
+        with self.factory() as db:
+            owner = db.query(User).filter_by(id=self.user.id).one()
+            image = db.query(Asset).filter_by(id=image_id).one()
+            require_external_media_consent(db, owner, image, "runway", IMAGE_CONSENT_PURPOSE)
+            with self.assertRaises(HTTPException) as wrong_purpose:
+                require_external_media_consent(db, owner, image, "runway", CONSENT_PURPOSE)
+            self.assertEqual(wrong_purpose.exception.status_code, 404)
+            audio = db.query(Asset).filter_by(id=self.asset_id).one()
+            with self.assertRaises(HTTPException) as wrong_media:
+                require_external_media_consent(db, owner, audio, "runway", IMAGE_CONSENT_PURPOSE)
+            self.assertEqual(wrong_media.exception.status_code, 404)
 
     async def test_disclosure_hash_covers_provider_data_and_retention_details(self):
         original = _consent_disclosure("runway")["consent_text_sha256"]
