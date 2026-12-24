@@ -2,11 +2,13 @@ const $=id=>document.getElementById(id);
 
 let project={name:'Untitled Project',created:new Date().toISOString(),tracks:[],lyrics:'',songTitle:''};
 let takes=[],audioItems=[],videoItems=[],recorder=null,recordChunks=[],recordedBlob=null,recordedUrl=null,timerInt=null,seconds=0,activeAudio=null;
+let visualizerContext=null,visualizerSource=null,visualizerAnalyser=null,visualizerFrame=null,visualizerRecorder=null,visualizerChunks=[],visualizerCanvasStream=null,visualizerAudioDestination=null,visualizerLastBlob=null,visualizerLastUrl=null;
 
 function nav(view){
     document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===view));
     document.querySelectorAll('.nav').forEach(x=>x.classList.toggle('active',x.dataset.view===view));
     if(view==='projects')renderProjectInfo();
+    if(view==='video'){renderVisualizerAudioOptions();renderConsentAssetOptions();}
 }
 
 document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>nav(b.dataset.view));
@@ -307,8 +309,127 @@ function renderTracks(){
         el.append(row);
     });
 
+    renderVisualizerAudioOptions();
     persist();
 }
+
+function renderVisualizerAudioOptions(){
+    const select=$('visualizerAudioSource');
+    if(!select)return;
+    const previous=select.value;
+    select.replaceChildren();
+    if(!audioItems.length){
+        const option=document.createElement('option');option.value='';option.textContent='Import audio in Audio Editor first';select.append(option);return;
+    }
+    audioItems.forEach((item,index)=>{
+        const option=document.createElement('option');option.value=String(index);option.textContent=item.name;select.append(option);
+    });
+    select.value=audioItems[Number(previous)]?previous:'0';
+    setVisualizerAudioSource();
+}
+
+function setVisualizerAudioSource(){
+    const select=$('visualizerAudioSource'),audio=$('visualizerAudio');
+    if(!select||!audio)return;
+    const item=audioItems[Number(select.value)];
+    if(!item){audio.removeAttribute('src');audio.load();return;}
+    if(audio.src!==new URL(item.url,location.href).href){audio.pause();audio.src=item.url;audio.load();}
+}
+
+$('visualizerAudioSource').onchange=setVisualizerAudioSource;
+
+function drawAudioVisualizer(){
+    const canvas=$('audioVisualizerCanvas');
+    if(!canvas||!visualizerAnalyser)return;
+    const context=canvas.getContext('2d');
+    const width=canvas.width,height=canvas.height;
+    const frequencies=new Uint8Array(visualizerAnalyser.frequencyBinCount);
+    const waveform=new Uint8Array(visualizerAnalyser.fftSize);
+    visualizerAnalyser.getByteFrequencyData(frequencies);
+    visualizerAnalyser.getByteTimeDomainData(waveform);
+    context.fillStyle='#080811';context.fillRect(0,0,width,height);
+    const gradient=context.createLinearGradient(0,0,width,height);
+    gradient.addColorStop(0,'#7c3aed');gradient.addColorStop(.55,'#06b6d4');gradient.addColorStop(1,'#ec4899');
+    const bars=96,step=Math.max(1,Math.floor(frequencies.length/bars)),barWidth=width/bars*.68;
+    for(let i=0;i<bars;i++){
+        const value=frequencies[i*step]||0;
+        const barHeight=Math.max(3,(value/255)*(height*.58));
+        context.fillStyle=gradient;
+        context.fillRect(i*(width/bars)+(width/bars-barWidth)/2,(height-barHeight)/2,barWidth,barHeight);
+    }
+    context.beginPath();context.lineWidth=4;context.strokeStyle='#f8fafc';
+    for(let i=0;i<waveform.length;i++){
+        const x=i/(waveform.length-1)*width;
+        const y=(waveform[i]/255)*height;
+        if(i===0)context.moveTo(x,y);else context.lineTo(x,y);
+    }
+    context.stroke();
+    context.fillStyle='#f8fafc';context.font='bold 28px system-ui';context.fillText('REBIRTH · AUDIO REACTIVE',36,54);
+    context.fillStyle='#a5b4fc';context.font='18px system-ui';context.fillText('LOCAL VISUALIZER · NOT AI GENERATED',36,height-30);
+    visualizerFrame=requestAnimationFrame(drawAudioVisualizer);
+}
+
+async function startAudioVisualizer(){
+    const status=$('audioVisualizerStatus'),audio=$('visualizerAudio'),canvas=$('audioVisualizerCanvas');
+    if(!audioItems.length||!audio.src){status.textContent='Import and select an audio track first.';return;}
+    if(!window.MediaRecorder||!canvas.captureStream){status.textContent='This browser does not support canvas video recording.';return;}
+    try{
+        if(!visualizerContext){
+            visualizerContext=new (window.AudioContext||window.webkitAudioContext)();
+            visualizerAnalyser=visualizerContext.createAnalyser();visualizerAnalyser.fftSize=2048;
+            visualizerSource=visualizerContext.createMediaElementSource(audio);
+            visualizerAudioDestination=visualizerContext.createMediaStreamDestination();
+            visualizerSource.connect(visualizerAnalyser);
+            visualizerAnalyser.connect(visualizerContext.destination);
+            visualizerAnalyser.connect(visualizerAudioDestination);
+        }
+        if(visualizerContext.state==='suspended')await visualizerContext.resume();
+        if(visualizerRecorder&&visualizerRecorder.state==='recording')throw Error('A visualizer recording is already running.');
+        visualizerChunks=[];
+        visualizerCanvasStream=canvas.captureStream(30);
+        const stream=new MediaStream([...visualizerCanvasStream.getVideoTracks(),...visualizerAudioDestination.stream.getAudioTracks()]);
+        const mime=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(type=>MediaRecorder.isTypeSupported(type));
+        if(!mime)throw Error('No supported WebM recording format is available in this browser.');
+        visualizerRecorder=new MediaRecorder(stream,{mimeType:mime});
+        visualizerRecorder.ondataavailable=event=>{if(event.data&&event.data.size)visualizerChunks.push(event.data);};
+        visualizerRecorder.onerror=event=>{status.textContent='Visualizer recording error: '+(event.error?.message||'unknown media recorder error');};
+        visualizerRecorder.onstop=()=>{
+            const blob=new Blob(visualizerChunks,{type:'video/webm'});
+            if(!blob.size){status.textContent='No video data was recorded.';return;}
+            if(visualizerLastUrl)URL.revokeObjectURL(visualizerLastUrl);
+            visualizerLastBlob=blob;visualizerLastUrl=URL.createObjectURL(blob);
+            const file=new File([blob],'rebirth-audio-visualizer-'+Date.now()+'.webm',{type:'video/webm'});
+            videoItems.push({name:file.name,file,url:visualizerLastUrl,duration:Number.isFinite(audio.duration)?audio.duration:0});
+            project.cloudManifestOnly=false;renderVideoTracks();persist();
+            $('downloadAudioVisualizer').disabled=false;
+            $('downloadAudioVisualizer').onclick=()=>downloadBlob(blob,file.name);
+            const preview=$('videoPreview');if(preview)preview.src=visualizerLastUrl;
+            status.textContent='Visualizer video recorded as WebM and added to the Video Editor timeline. This is a conventional local visualization, not AI-generated footage.';
+            stream.getTracks().forEach(track=>track.stop());
+            $('startAudioVisualizer').disabled=false;$('stopAudioVisualizer').disabled=true;
+        };
+        visualizerRecorder.start(1000);
+        $('startAudioVisualizer').disabled=true;$('stopAudioVisualizer').disabled=false;
+        status.textContent='Recording real-time audio-reactive video locally…';
+        if(visualizerFrame)cancelAnimationFrame(visualizerFrame);
+        drawAudioVisualizer();
+        await audio.play();
+        audio.onended=()=>stopAudioVisualizer();
+    }catch(error){
+        status.textContent='Could not start visualizer: '+error.message;
+        $('startAudioVisualizer').disabled=false;$('stopAudioVisualizer').disabled=true;
+        if(visualizerRecorder&&visualizerRecorder.state==='recording')visualizerRecorder.stop();
+    }
+}
+
+function stopAudioVisualizer(){
+    const audio=$('visualizerAudio');audio.pause();
+    if(visualizerFrame){cancelAnimationFrame(visualizerFrame);visualizerFrame=null;}
+    if(visualizerRecorder&&visualizerRecorder.state==='recording')visualizerRecorder.stop();
+    else{$('startAudioVisualizer').disabled=false;$('stopAudioVisualizer').disabled=true;}
+}
+$('startAudioVisualizer').onclick=startAudioVisualizer;
+$('stopAudioVisualizer').onclick=stopAudioVisualizer;
 
 $('playAll').onclick=()=>{
     if(!audioItems.length)return;
