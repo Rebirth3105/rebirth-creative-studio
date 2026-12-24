@@ -9,7 +9,7 @@
 - Optional video export uploads clips to the web process and uses FFmpeg synchronously.
 - Lyrics generation is a deterministic local English template, not an AI model.
 - Microphone capture uses the browser MediaRecorder API and records the user's actual microphone.
-- There is no application authentication, user authorization, relational database, durable object storage, background worker, Redis queue, or configured AI provider in the current baseline.
+- There is no application authentication, user authorization, durable object storage, background worker, Redis queue, or configured AI provider. A PostgreSQL ORM schema and Alembic migration now exist, but no database is provisioned or connected.
 
 ## Provider integration boundary
 
@@ -34,6 +34,7 @@ Singing vocals, speech synthesis, instrumental generation, full-song generation,
 | FFmpeg MP4 concatenation | PARTIAL | Synchronous request; requires server FFmpeg |
 | Text-to-video / image-to-video | NOT IMPLEMENTED | No video provider |
 | Audio-to-video / lip sync | NOT IMPLEMENTED | No provider, consent workflow, or synchronization pipeline |
+| Relational schema | PARTIAL | SQLAlchemy models and Alembic migration committed; no live DB provisioned or API integration |
 | Persistent projects/media | NOT IMPLEMENTED | localStorage and ephemeral browser/server files only |
 | Accounts and asset isolation | NOT IMPLEMENTED | No authentication or ownership model |
 | Durable background jobs | NOT IMPLEMENTED | Current render runs in HTTP request |
@@ -46,6 +47,10 @@ See `assets/studio-app/.env.example` for placeholders. Secrets belong only in se
 ## Deployment constraints
 
 The current Dockerfile provides one web process and FFmpeg. It does not provision PostgreSQL, Redis, object storage, GPU inference, or a worker service. Render's local filesystem must not be treated as durable project storage. Database, bucket, queue, worker, and provider resources require separate provisioning and explicit cost approval.
+
+## Database schema status
+
+SQLAlchemy models and an initial Alembic migration now define users, projects, assets, lyrics revisions, provider jobs, consent records, usage records, and exports. The schema includes owner foreign keys, project/revision uniqueness, owner-scoped idempotency, original-asset delete protection, provider/purpose-specific consent history, and estimated versus actual cost fields. The database connection is lazy and requires `DATABASE_URL`. No cloud endpoints use this schema yet because authentication and per-user authorization are not implemented. Run `alembic upgrade head` from `assets/studio-app/` only after provisioning a PostgreSQL database and reviewing the migration against a staging instance.
 
 ## Migration principles
 
