@@ -74,6 +74,7 @@ def upgrade() -> None:
         sa.Column("result_asset_id", sa.Uuid(), sa.ForeignKey("assets.id", ondelete="SET NULL")),
         sa.Column("progress", sa.Numeric(5, 2)),
         sa.Column("estimated_cost", sa.Numeric(12, 4)),
+        sa.Column("cost_approved_at", sa.DateTime(timezone=True)),
         sa.Column("actual_cost", sa.Numeric(12, 4)),
         sa.Column("error_code", sa.String(100)),
         sa.Column("error_message", sa.Text()),
