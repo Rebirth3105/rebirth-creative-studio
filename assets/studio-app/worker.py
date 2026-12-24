@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Any
 
 from database import build_engine, session_factory
-from models import Asset, ProviderJob as ProviderJobRecord
+from models import Asset, ProviderJob as ProviderJobRecord, UsageRecord
 from providers import Capability, JobState as AdapterJobState
 from provider_adapters import build_provider_registry
 
@@ -37,6 +37,33 @@ def _update_job(factory: Any, job_id: uuid.UUID, **changes: Any) -> bool:
         session.commit()
         return True
 
+
+
+
+def _record_usage(factory: Any, job_id: uuid.UUID, provider_result: dict[str, Any] | None) -> None:
+    result = dict(provider_result or {})
+    with factory() as session:
+        row = session.get(ProviderJobRecord, job_id)
+        if row is None:
+            return
+        existing = session.query(UsageRecord).filter(UsageRecord.job_id == job_id).first()
+        if existing is not None:
+            return
+        estimated = result.get("estimated_cost_usd")
+        if estimated is None:
+            estimated = row.estimated_cost
+        actual = result.get("actual_cost_usd")
+        session.add(UsageRecord(
+            owner_id=row.owner_id,
+            job_id=row.id,
+            provider=row.provider,
+            capability=row.capability,
+            units=Decimal(str(result["estimated_credits"])) if result.get("estimated_credits") is not None else None,
+            estimated_cost=Decimal(str(estimated)) if estimated is not None else None,
+            actual_cost=Decimal(str(actual)) if actual is not None else None,
+            currency="USD",
+        ))
+        session.commit()
 
 
 def _complete_job(factory: Any, job_id: uuid.UUID, result: dict[str, Any] | None,
@@ -85,6 +112,7 @@ async def _run_adapter(job_id: uuid.UUID, adapter: Any, capability: Capability,
                        payload: dict[str, Any], factory: Any) -> str:
     submitted = await adapter.submit(capability, payload)
     provider_job_id = submitted.provider_job_id
+    _record_usage(factory, job_id, dict(submitted.result or {}))
     state = submitted.state
     initial_changes: dict[str, Any] = {"provider_job_id": provider_job_id, "state": state.value}
     if submitted.progress is not None and 0 <= submitted.progress <= 100:
