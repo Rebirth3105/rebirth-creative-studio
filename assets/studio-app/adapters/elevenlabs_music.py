@@ -82,6 +82,8 @@ class ElevenLabsMusicAdapter:
     @staticmethod
     def _api_key(capability: Capability | None = None) -> str:
         candidates = []
+        if capability is None:
+            candidates.extend([os.getenv("AI_MUSIC_API_KEY", ""), os.getenv("AI_FULL_SONG_API_KEY", "")])
         if capability == Capability.INSTRUMENTAL:
             candidates.append(os.getenv("AI_MUSIC_API_KEY", ""))
         elif capability == Capability.FULL_SONG:
