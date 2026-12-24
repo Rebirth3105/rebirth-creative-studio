@@ -117,7 +117,7 @@ class TranscriptionWorkerTests(unittest.TestCase):
             task = db.get(TranscriptionJob, uuid.UUID(task_id))
             self.assertEqual(task.state, "COMPLETED")
             self.assertEqual(len(saved.words_json), 2)
-            self.assertEqual(saved.alignment_loss, 0.02)
+            self.assertAlmostEqual(float(saved.alignment_loss), 0.02)
             self.assertIsNotNone(saved.aligned_at)
 
     def test_revoked_consent_prevents_provider_request(self):
