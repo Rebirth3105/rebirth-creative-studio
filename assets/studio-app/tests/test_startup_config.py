@@ -30,7 +30,7 @@ class StartupConfigurationTests(unittest.TestCase):
 
     def test_s3_credentials_must_be_a_pair(self):
         with self.assertRaisesRegex(ValueError, "configured together"):
-            validate_startup_configuration({"S3_ACCESS_KEY_ID": "key-only"})
+            validate_startup_configuration({"S3_ACCESS_KEY_ID": "x" * 24})
 
 
 if __name__ == "__main__":
