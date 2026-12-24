@@ -11,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from assets import (
     CONSENT_PURPOSE,
+    CONSENT_POLICIES,
     _consent_disclosure,
     require_external_media_consent,
     router as assets_router,
@@ -184,6 +185,12 @@ class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.assertEqual(response.status_code, 400)
+
+    async def test_disclosure_hash_covers_provider_data_and_retention_details(self):
+        original = _consent_disclosure("runway")["consent_text_sha256"]
+        with patch.dict(CONSENT_POLICIES["runway"], {"retention": "Changed retention terms."}):
+            changed = _consent_disclosure("runway")["consent_text_sha256"]
+        self.assertNotEqual(original, changed)
 
     async def test_policy_unavailable_when_no_audio_video_provider_configured(self):
         with patch.dict(os.environ, {"AI_AUDIO_TO_VIDEO_PROVIDER": ""}):
