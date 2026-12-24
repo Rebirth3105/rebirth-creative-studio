@@ -296,6 +296,7 @@ function exportTranscript(kind){
     downloadTranscriptFile(kind==='srt'?lines.join('\n\n')+'\n':'WEBVTT\n\n'+lines.join('\n\n')+'\n','rebirth-transcript.'+kind,kind==='srt'?'application/x-subrip':'text/vtt');
 }
 let transcriptionRequestKey=null;
+let alignmentRequestKey=null;
 $('runTranscription').onclick=async()=>{
     const file=$('transcriptionAudio').files[0],status=$('transcriptionStatus'),button=$('runTranscription');
     if(!file){status.textContent='Choose an audio file first.';return;}
@@ -334,7 +335,9 @@ $('alignTranscript').onclick=async()=>{
     const button=$('alignTranscript');button.disabled=true;
     try{
         $('transcriptionStatus').textContent='Queuing word-level forced alignment…';
-        const task=await studioApi('/api/transcriptions/'+encodeURIComponent(activeTranscript.id)+'/align',{method:'POST'});
+        alignmentRequestKey=alignmentRequestKey||((globalThis.crypto&&crypto.randomUUID)?crypto.randomUUID():'alignment-'+Date.now()+'-'+Math.random().toString(36).slice(2));
+        const task=await studioApi('/api/transcriptions/'+encodeURIComponent(activeTranscript.id)+'/align',{method:'POST',headers:{'Idempotency-Key':alignmentRequestKey}});
+        alignmentRequestKey=null;
         const completed=await waitForTranscriptionJob(task.job_id,$('transcriptionStatus'));
         const data=await studioApi('/api/transcriptions/'+encodeURIComponent(completed.transcript_id));
         activeTranscript=data;renderTranscriptWords(data.words||[]);
