@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from auth_routes import _rate_limit, get_auth_db, get_current_user, require_csrf
-from models import Project, ProviderJob as ProviderJobRecord, User
+from models import Asset, Project, ProviderJob as ProviderJobRecord, User
 from pricing import estimate_job_cost
 from provider_adapters import build_provider_registry
 from providers import Capability
