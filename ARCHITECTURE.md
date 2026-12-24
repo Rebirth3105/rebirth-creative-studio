@@ -1,0 +1,69 @@
+# REBIRTH CREATIVE STUDIO 2.0 — Architecture and project state
+
+## Current deployed architecture
+
+- FastAPI application in `assets/studio-app/server.py`.
+- Static HTML, CSS and browser JavaScript in `assets/studio-app/`.
+- Docker image installs FFmpeg and starts one Uvicorn web process.
+- Browser projects are stored in localStorage; media is held in browser memory/object URLs until downloaded.
+- Optional video export uploads clips to the web process and uses FFmpeg synchronously.
+- Lyrics generation is a deterministic local English template, not an AI model.
+- Microphone capture uses the browser MediaRecorder API and records the user's actual microphone.
+- There is no application authentication, user authorization, relational database, durable object storage, background worker, Redis queue, or configured AI provider in the current baseline.
+
+## Provider integration boundary
+
+`providers.py` defines typed capability, job, health, and adapter contracts. `ProviderRegistry` reports only safe configuration metadata. A provider is never reported as available solely because an environment variable or API key exists. A real adapter must be installed, support the requested capability, and pass a live health check before generation endpoints can use it.
+
+Singing vocals, speech synthesis, instrumental generation, full-song generation, and video generation are separate capabilities. Speech synthesis must never be used as a substitute for singing. The current release registers no production adapters; capability status therefore remains unavailable.
+
+## Current capability matrix
+
+| Capability | State | Evidence / limitation |
+|---|---|---|
+| Human microphone recording | WORKING (browser) | MediaRecorder capture; tab-local until downloaded |
+| Local template lyrics | WORKING (limited) | English-only deterministic template |
+| AI lyrics provider | NOT IMPLEMENTED | Contract only; no provider adapter |
+| Instrumental generation | NOT IMPLEMENTED | No model/API connected |
+| Melodic singing vocals | NOT IMPLEMENTED | No singing model/API connected |
+| Full-song generation | NOT IMPLEMENTED | No compatible provider connected |
+| Audio import and preview | PARTIAL | Browser-local tracks; basic single-track preview |
+| WAV export | PARTIAL | Browser decoded-buffer export; first track only |
+| MP3 export / mastering | NOT IMPLEMENTED | No encoder/mastering chain |
+| Video import and preview | PARTIAL | Browser-local clips and simple ordering |
+| FFmpeg MP4 concatenation | PARTIAL | Synchronous request; requires server FFmpeg |
+| Text-to-video / image-to-video | NOT IMPLEMENTED | No video provider |
+| Audio-to-video / lip sync | NOT IMPLEMENTED | No provider, consent workflow, or synchronization pipeline |
+| Persistent projects/media | NOT IMPLEMENTED | localStorage and ephemeral browser/server files only |
+| Accounts and asset isolation | NOT IMPLEMENTED | No authentication or ownership model |
+| Durable background jobs | NOT IMPLEMENTED | Current render runs in HTTP request |
+| Production deployment verification | UNVERIFIED | Must be checked in the hosting dashboard and with live media tests |
+
+## Provider environment variables
+
+See `assets/studio-app/.env.example` for placeholders. Secrets belong only in server-side environment configuration. Never place API keys in browser JavaScript or commit actual credentials. Do not configure a paid provider until its official API, permitted use, output format, duration, licensing, pricing, and retention terms have been reviewed.
+
+## Deployment constraints
+
+The current Dockerfile provides one web process and FFmpeg. It does not provision PostgreSQL, Redis, object storage, GPU inference, or a worker service. Render's local filesystem must not be treated as durable project storage. Database, bucket, queue, worker, and provider resources require separate provisioning and explicit cost approval.
+
+## Migration principles
+
+- Preserve the existing browser project JSON import/export flow.
+- Add any future migration as an opt-in import that creates new database records.
+- Never overwrite existing browser manifests or source media.
+- Keep originals immutable; derived edits and exports receive new asset/version identifiers.
+- Require authentication and ownership checks before enabling cloud project/media endpoints.
+
+## Implementation sequence
+
+1. Provider contracts, safe status reporting, and configuration documentation.
+2. Provider research and independently testable adapters.
+3. Authentication, PostgreSQL schema/migrations, private object storage, and legacy manifest import.
+4. Durable queue/workers, job lifecycle, cancellation, retries, and idempotency.
+5. Real lyrics/music/singing integrations and validated media assembly.
+6. Audio production/export pipeline.
+7. Real text-to-video and authorized audio-to-video workflows.
+8. Security, deployment, observability, backups, and end-to-end acceptance.
+
+Items marked NOT IMPLEMENTED or UNVERIFIED must not be presented in the UI as working features.
