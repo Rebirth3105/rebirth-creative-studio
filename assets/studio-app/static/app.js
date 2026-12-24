@@ -1128,7 +1128,6 @@ async function generateAILyrics(){
 $('generateAILyrics').onclick=generateAILyrics;
 
 let activeSpeechAssetUrl=null;
-let activeSpeechAssetUrl=null;
 async function generateSpeech(){
     const button=$('generateSpeech'),status=$('speechJobStatus');
     const text=String($('speechText').value||'').trim();
