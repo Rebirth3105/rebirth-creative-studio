@@ -77,7 +77,7 @@ def _prepare(provider: str, capability_value: str, payload: dict[str, Any]):
 
 
 async def _estimate(body: JobEstimateRequest, user: User, db: Session):
-    _owned_project(body.project_id, user, db)
+    project = _owned_project(body.project_id, user, db)
     try:
         requested_capability = Capability(body.capability)
     except ValueError:
@@ -93,8 +93,8 @@ async def _estimate(body: JobEstimateRequest, user: User, db: Session):
         source_asset = db.query(Asset).filter(
             Asset.id == parsed_asset_id, Asset.owner_id == user.id
         ).first()
-        if source_asset is None:
-            raise HTTPException(404, "Audio source asset not found.")
+        if source_asset is None or source_asset.project_id != project.id:
+            raise HTTPException(404, "Audio source asset not found in this project.")
         # This check runs on the server for both estimates and submissions. A
         # browser checkbox or a consent for another provider/asset/purpose is
         # never sufficient authorization.
