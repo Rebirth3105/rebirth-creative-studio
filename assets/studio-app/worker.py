@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 from database import build_engine, session_factory
 from models import Asset, LyricsRevision, ProviderJob as ProviderJobRecord, UsageRecord, User
-from assets import CONSENT_PURPOSE, require_external_media_consent
+from assets import CONSENT_PURPOSE, IMAGE_CONSENT_PURPOSE, require_external_media_consent
 from providers import Capability, JobState as AdapterJobState
 from provider_adapters import build_provider_registry
 
@@ -137,7 +137,7 @@ async def _submit_with_consent_lock(
     job_id: uuid.UUID, adapter: Any, capability: Capability,
     payload: dict[str, Any], factory: Any,
 ):
-    if capability != Capability.AUDIO_TO_VIDEO:
+    if capability not in {Capability.AUDIO_TO_VIDEO, Capability.IMAGE_TO_VIDEO}:
         return await adapter.submit(capability, payload)
 
     # Hold the consent row lock only across the provider's initial submission.
@@ -150,26 +150,39 @@ async def _submit_with_consent_lock(
         ).with_for_update().first()
         if job is None or job.state == "CANCELLED":
             return None
+        is_image = capability == Capability.IMAGE_TO_VIDEO
+        media_label = "image" if is_image else "audio"
+        purpose = IMAGE_CONSENT_PURPOSE if is_image else CONSENT_PURPOSE
         try:
             source_id = uuid.UUID(str((job.request_json or {}).get("source_asset_id", "")))
         except ValueError as exc:
-            raise ExternalMediaConsentError("Audio-to-video job has no valid persisted source asset.") from exc
+            raise ExternalMediaConsentError(f"{media_label.title()}-to-video job has no valid persisted source asset.") from exc
         owner = session.get(User, job.owner_id)
         asset = session.query(Asset).filter(
             Asset.id == source_id,
             Asset.owner_id == job.owner_id,
             Asset.project_id == job.project_id,
         ).first()
-        if owner is None or asset is None:
-            raise ExternalMediaConsentError("The audio source is not owned by this account and project.")
+        expected_kind = "source_image" if is_image else None
+        if owner is None or asset is None or (expected_kind and asset.kind != expected_kind):
+            raise ExternalMediaConsentError(f"The {media_label} source is not owned by this account and project or has an invalid media type.")
         try:
             require_external_media_consent(
-                session, owner, asset, job.provider, CONSENT_PURPOSE, lock=True,
+                session, owner, asset, job.provider, purpose, lock=True,
             )
         except HTTPException as exc:
             raise ExternalMediaConsentError(str(exc.detail)) from exc
         try:
-            submitted = await adapter.submit(capability, payload)
+            provider_payload = dict(payload)
+            if is_image:
+                if asset.mime_type not in {"image/jpeg", "image/png"}:
+                    raise ExternalMediaConsentError("Runway image-to-video accepts verified JPEG or PNG source images only.")
+                # The object remains private. A short-lived signed URL is shared
+                # with Runway only after exact asset/provider/purpose consent.
+                provider_payload["_source_image_url"] = S3MediaStorage().create_download_url(
+                    asset.storage_key, expires_seconds=900,
+                )
+            submitted = await adapter.submit(capability, provider_payload)
             job.provider_job_id = submitted.provider_job_id
             job.state = submitted.state.value
             if submitted.progress is not None and 0 <= submitted.progress <= 100:
