@@ -94,7 +94,7 @@ Email verification, password reset, MFA, administrator roles, account deletion, 
 
 SQLAlchemy models and the initial Alembic migration define users, revocable sessions, projects, immutable project revisions, assets, lyrics revisions, provider jobs, consent records, usage records, and exports. The migration has passed offline SQL validation; it has not been applied to a live PostgreSQL database.
 
-`storage.py` provides S3-compatible private upload/download signing, metadata inspection, generated owner/project-scoped object keys, content validation, and server-side AES256 encryption. The worker stores generated media and creates owned Asset records. The asset API exposes metadata and short-lived signed downloads. User-upload endpoints, consent capture for external media transfer, deletion workflows, lifecycle policies, and backups are not yet implemented. A private bucket and least-privilege credentials must be provisioned before use.
+`storage.py` provides S3-compatible private upload/download signing, metadata inspection, generated owner/project-scoped object keys, content validation, and server-side AES256 encryption. The worker stores generated media and creates owned Asset records. The asset API exposes metadata and short-lived signed downloads. Authenticated user upload intents and completion verification now exist, with per-user storage quota, MIME/size checks, streamed SHA-256 verification and media magic-byte validation. External-provider consent, asset deletion, lifecycle policies, and backups are not yet implemented. A private bucket and least-privilege credentials must be provisioned before use.
 
 ## Background jobs
 
@@ -123,7 +123,7 @@ SQLAlchemy models and the initial Alembic migration define users, revocable sess
 | Audio-to-video/lip sync | NOT IMPLEMENTED | No provider workflow, consent capture, or synchronization validation |
 | Project manifest persistence | PARTIAL | Authenticated versioned PostgreSQL API and UI; no live database |
 | Generated media persistence | PARTIAL | S3 service, worker persistence and owner-signed download API; no live bucket |
-| User media upload | NOT IMPLEMENTED | No authenticated upload endpoint or external-provider consent record |
+| User media upload | PARTIAL | Authenticated S3 upload intent/completion, per-user quota, MIME/size checks and streamed content signature verification; external-provider consent remains unimplemented |
 | Authentication/sessions | PARTIAL | Invite-only Argon2/JWT sessions and CSRF; no email verification, MFA, or password reset |
 | Project ownership | WORKING (API layer) | Project CRUD/history routes enforce owner_id; database not provisioned |
 | Job ownership | WORKING (API layer) | Job routes filter by owner_id; queue not provisioned |
