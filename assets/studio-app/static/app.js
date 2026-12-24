@@ -470,6 +470,10 @@ function drawAudioVisualizer(){
     context.stroke();
     context.fillStyle='#f8fafc';context.font='bold 28px system-ui';context.fillText('REBIRTH · AUDIO REACTIVE',36,54);
     context.fillStyle='#a5b4fc';context.font='18px system-ui';context.fillText('LOCAL VISUALIZER · NOT AI GENERATED',36,height-30);
+    // With captureStream(0), request a frame only after the canvas has been painted.
+    if(visualizerCanvasStream){
+        visualizerCanvasStream.getVideoTracks().forEach(track=>track.requestFrame?.());
+    }
     visualizerFrame=requestAnimationFrame(drawAudioVisualizer);
 }
 
@@ -495,8 +499,14 @@ async function startAudioVisualizer(){
         visualizerChunks=[];
         visualizerAudioDestination=visualizerContext.createMediaStreamDestination();
         visualizerSource.connect(visualizerAudioDestination);
-        visualizerCanvasStream=canvas.captureStream(30);
-        const videoTracks=visualizerCanvasStream.getVideoTracks();
+        visualizerCanvasStream=canvas.captureStream(0);
+        let videoTracks=visualizerCanvasStream.getVideoTracks();
+        // Safari implementations without requestFrame use normal 30 fps capture.
+        if(!videoTracks.length||typeof videoTracks[0].requestFrame!=='function'){
+            visualizerCanvasStream.getTracks().forEach(track=>track.stop());
+            visualizerCanvasStream=canvas.captureStream(30);
+            videoTracks=visualizerCanvasStream.getVideoTracks();
+        }
         const audioTracks=visualizerAudioDestination.stream.getAudioTracks();
         if(!videoTracks.length)throw Error('Canvas capture did not provide a video track.');
         if(!audioTracks.length)throw Error('Web Audio did not provide an audio track for the recording.');
