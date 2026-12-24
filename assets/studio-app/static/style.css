@@ -36,3 +36,5 @@
 .mix-toggle.selected{border-color:var(--green);background:#153b32;color:var(--green)}
 .audio-timeline-track{grid-template-columns:minmax(100px,1fr) auto 76px minmax(90px,1.2fr) minmax(190px,2fr) auto auto;align-items:center}
 @media(max-width:900px){.audio-timeline-track{grid-template-columns:minmax(90px,1fr) auto 76px auto}.track-mix-controls{grid-column:1/-1}.audio-clip-lane{grid-column:1/-1;width:100%!important}}
+
+.transcript-word-seek.active-word{color:var(--green);font-weight:800;text-decoration:underline;text-underline-offset:4px}.audio-clip-lane{min-width:40px;overflow:hidden;white-space:nowrap}
