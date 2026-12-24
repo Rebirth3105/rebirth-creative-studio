@@ -55,9 +55,10 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     await page.route('**/api/**', route => route.fulfill({ status: 401, json: { detail: 'Cloud services are not configured in this local browser test' } }));
 
     await page.goto('http://127.0.0.1:8765/', { waitUntil: 'networkidle' });
-    await page.locator('#audioFiles').setInputFiles({
-      name: 'visualizer-test-tone.wav', mimeType: 'audio/wav', buffer: makeWav()
-    });
+    await page.locator('#audioFiles').setInputFiles([
+      { name: 'visualizer-test-tone.wav', mimeType: 'audio/wav', buffer: makeWav() },
+      { name: 'mixer-test-tone.wav', mimeType: 'audio/wav', buffer: makeWav(4, 48000) }
+    ]);
     // Audio Editor is hidden while the dashboard is active; wait for the
     // imported track to exist in the DOM, then navigate to the visible video view.
     await page.locator('#audioTracks .track').waitFor({ state: 'attached' });
@@ -65,6 +66,20 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     // Verify the Audio Editor uses one project clock for its tracks and
     // synchronizes word-level transcript seeking/highlighting with playback.
     await page.locator('[data-view="audio"]').click();
+    assert(await page.locator('#audioTracks .audio-timeline-track').count() === 2,
+      'Audio Editor did not retain both imported mixer tracks');
+    const secondTrack = page.locator('#audioTracks .audio-timeline-track').nth(1);
+    await secondTrack.getByRole('slider', { name: 'Gain for mixer-test-tone.wav' }).fill('0.4');
+    await secondTrack.getByRole('slider', { name: 'Pan for mixer-test-tone.wav' }).fill('0.6');
+    await secondTrack.getByRole('button', { name: 'Mute' }).click();
+    const firstTrack = page.locator('#audioTracks .audio-timeline-track').first();
+    await firstTrack.getByRole('button', { name: 'Solo' }).click();
+    const mixerState = await page.evaluate(() => audioItems.map(item => ({
+      gain: item.gain, pan: item.pan, muted: item.muted, solo: item.solo
+    })));
+    assert(mixerState[1].gain === 0.4 && mixerState[1].pan === 0.6 && mixerState[1].muted,
+      `Per-track gain/pan/mute controls did not persist: ${JSON.stringify(mixerState)}`);
+    assert(mixerState[0].solo, 'Solo control did not enable exclusive track monitoring');
     await page.evaluate(() => {
       activeTranscript = { words: [
         { text: 'timeline', start: 0.35, end: 1.4 },
@@ -77,6 +92,14 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     assert(Math.abs(Number(seekValue) - 0.35) < 0.05, `Transcript word did not seek the timeline: ${seekValue}`);
     await page.locator('#playAll').click();
     await page.waitForTimeout(550);
+    const graphState = await page.evaluate(() => audioItems.map(item => ({
+      hasGain: !!item.gainNode, hasPan: !!item.panNode,
+      effectiveGain: item.gainNode?.gain.value
+    })));
+    assert(graphState.every(track => track.hasGain),
+      `Audio tracks were not routed through individual gain nodes: ${JSON.stringify(graphState)}`);
+    assert(graphState[1].effectiveGain === 0,
+      `Muted/non-solo track was not silenced: ${JSON.stringify(graphState)}`);
     const playbackPosition = Number(await page.locator('#timelineScrubber').inputValue());
     assert(playbackPosition > 0.45, `Timeline clock did not advance during playback: ${playbackPosition}`);
     assert(await page.locator('.transcript-word.active-word').count() === 1,
