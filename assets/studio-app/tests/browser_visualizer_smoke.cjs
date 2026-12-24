@@ -58,7 +58,9 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     await page.locator('#audioFiles').setInputFiles({
       name: 'visualizer-test-tone.wav', mimeType: 'audio/wav', buffer: makeWav()
     });
-    await page.locator('#audioTracks .track').waitFor();
+    // Audio Editor is hidden while the dashboard is active; wait for the
+    // imported track to exist in the DOM, then navigate to the visible video view.
+    await page.locator('#audioTracks .track').waitFor({ state: 'attached' });
     await page.locator('[data-go="video"]').first().click();
     await page.locator('#visualizerAudio').evaluate(audio => new Promise((resolve, reject) => {
       if (Number.isFinite(audio.duration) && audio.duration > 3) return resolve();
@@ -87,6 +89,17 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     const types = new Set((probe.streams || []).map(stream => stream.codec_type));
     assert(types.has('video'), 'WebM is missing its video stream');
     assert(types.has('audio'), 'WebM is missing its audio stream');
+    const pcm = execFileSync('ffmpeg', [
+      '-v', 'error', '-i', output, '-map', '0:a:0', '-f', 's16le', '-ac', '1', '-ar', '16000', 'pipe:1'
+    ]);
+    assert(pcm.length > 16000, 'Recorded audio stream decoded to too few PCM samples');
+    let squareSum = 0;
+    for (let i = 0; i + 1 < pcm.length; i += 2) {
+      const sample = pcm.readInt16LE(i);
+      squareSum += sample * sample;
+    }
+    const rms = Math.sqrt(squareSum / (pcm.length / 2));
+    assert(rms > 100, `Recorded audio is effectively silent (RMS: ${rms.toFixed(2)})`);
     const duration = Number(probe.format.duration);
     assert(duration >= 1.0 && duration <= 3.5, `Unexpected recorded duration: ${duration}`);
 
