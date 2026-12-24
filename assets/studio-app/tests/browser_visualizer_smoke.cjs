@@ -76,6 +76,22 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     await page.locator('#stopAudioVisualizer').click();
     await page.getByText(/Visualizer video recorded as WebM/).waitFor({ timeout: 10000 });
 
+    // Verify Chromium itself can decode and play the recorded WebM preview.
+    const preview = page.locator('#videoPreview');
+    await preview.evaluate(video => new Promise((resolve, reject) => {
+      if (video.readyState >= 1 && Number.isFinite(video.duration)) return resolve();
+      video.addEventListener('loadedmetadata', resolve, { once: true });
+      video.addEventListener('error', () => reject(new Error('Browser could not decode the recorded WebM preview')), { once: true });
+    }));
+    const browserPlaybackSeconds = await preview.evaluate(async video => {
+      await video.play();
+      await new Promise(resolve => setTimeout(resolve, 500));
+      const currentTime = video.currentTime;
+      video.pause();
+      return currentTime;
+    });
+    assert(browserPlaybackSeconds > 0.2, `Browser preview did not advance during playback: ${browserPlaybackSeconds}`);
+
     const downloadPromise = page.waitForEvent('download');
     await page.locator('#downloadAudioVisualizer').click();
     const download = await downloadPromise;
@@ -128,7 +144,7 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     console.log(JSON.stringify({
       result: 'PASS', sourceDurationSeconds: sourceDuration,
       decodedAudioDurationSeconds: audioDuration, decodedVideoDurationSeconds: videoDuration,
-      audioRms: Number(rms.toFixed(2)), audioPeak: peak, fileBytes: fs.statSync(output).size,
+      audioRms: Number(rms.toFixed(2)), audioPeak: peak, browserPlaybackSeconds, fileBytes: fs.statSync(output).size,
       streams: streams.map(stream => stream.codec_type + ':' + stream.codec_name),
       timeline: 'clip added', browserRuntimeErrors: pageErrors.length
     }, null, 2));
