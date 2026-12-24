@@ -172,7 +172,7 @@ def complete_upload(asset_id: str, request: Request,
         try:
             S3MediaStorage().delete(asset.storage_key)
         except Exception:
-            pass
+            raise HTTPException(503, "Expired upload could not be cleaned from private storage; retry later.")
         db.delete(asset)
         db.commit()
         raise HTTPException(410, "Upload intent expired. Create a new upload intent.")
@@ -185,7 +185,7 @@ def complete_upload(asset_id: str, request: Request,
         try:
             S3MediaStorage().delete(asset.storage_key)
         except Exception:
-            pass
+            raise HTTPException(503, "Invalid upload could not be removed from private storage.")
         db.delete(asset)
         db.commit()
         raise HTTPException(422, str(exc))
