@@ -110,6 +110,7 @@ def upgrade() -> None:
         sa.Column("actual_cost", sa.Numeric(12, 4)),
         sa.Column("currency", sa.String(3), nullable=False, server_default="USD"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.UniqueConstraint("job_id", name="uq_usage_job"),
     )
     op.create_index("ix_usage_owner_created", "usage_records", ["owner_id", "created_at"])
     op.create_index("ix_usage_provider_created", "usage_records", ["provider", "created_at"])
