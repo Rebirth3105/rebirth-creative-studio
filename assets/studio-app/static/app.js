@@ -532,8 +532,8 @@ function renderTracks(){
         const mix=document.createElement('div');mix.className='track-mix-controls';
         const gainLabel=document.createElement('label');gainLabel.textContent='Gain';
         const gain=document.createElement('input');gain.type='range';gain.min='0';gain.max='1.5';gain.step='.01';gain.value=String(x.gain);gain.setAttribute('aria-label','Gain for '+x.name);
-        gain.oninput=()=>{x.gain=Number(gain.value);ensureProjectAudioNodes(x);applyProjectTrackMix(x);persist();};
-        const gainOut=document.createElement('output');gainOut.textContent=Math.round(x.gain*100)+'%';gain.oninput=(()=>{const handler=()=>{x.gain=Number(gain.value);gainOut.textContent=Math.round(x.gain*100)+'%';ensureProjectAudioNodes(x);applyProjectTrackMix(x);persist();};return handler;})();
+        const gainOut=document.createElement('output');gainOut.textContent=Math.round(x.gain*100)+'%';
+        gain.oninput=()=>{x.gain=Number(gain.value);gainOut.textContent=Math.round(x.gain*100)+'%';ensureProjectAudioNodes(x);applyProjectTrackMix(x);persist();};
         const panLabel=document.createElement('label');panLabel.textContent='Pan';
         const pan=document.createElement('input');pan.type='range';pan.min='-1';pan.max='1';pan.step='.01';pan.value=String(x.pan);pan.setAttribute('aria-label','Pan for '+x.name);
         const panOut=document.createElement('output');panOut.textContent=x.pan.toFixed(2);
