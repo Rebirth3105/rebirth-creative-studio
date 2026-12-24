@@ -19,6 +19,7 @@ from pricing import estimate_job_cost
 from provider_adapters import build_provider_registry
 from providers import Capability
 from queueing import enqueue_provider_job
+from storage import S3MediaStorage
 
 
 router = APIRouter(prefix="/api/jobs", tags=["provider-jobs"])
@@ -131,6 +132,22 @@ def _check_budget(owner_id: uuid.UUID, amount: Decimal, db: Session) -> None:
             raise HTTPException(429, "The configured global generation budget has been reached.")
 
 
+
+def _ensure_media_storage(capability: Capability) -> None:
+    if capability not in {Capability.INSTRUMENTAL, Capability.FULL_SONG, Capability.TEXT_TO_VIDEO}:
+        return
+    raw_quota = os.getenv("MAX_USER_STORAGE_BYTES", "").strip()
+    if not raw_quota:
+        raise HTTPException(503, "MAX_USER_STORAGE_BYTES must be configured before media generation is enabled.")
+    try:
+        if int(raw_quota) <= 0:
+            raise ValueError
+        storage = S3MediaStorage()
+        storage.assert_ready()
+    except Exception:
+        raise HTTPException(503, "Private media storage is not configured or reachable; no provider job was submitted.")
+
+
 def _safe_result(row: ProviderJobRecord) -> dict[str, Any]:
     result = dict(row.result_json or {})
     result.pop("storage_key", None)
@@ -180,6 +197,7 @@ async def create_job(body: JobCreateRequest, request: Request,
     confirmed = body.confirmed_cost_usd.quantize(Decimal("0.0001"))
     if confirmed != amount:
         raise HTTPException(409, "The confirmed estimate differs from the current server estimate. Request a new estimate.")
+    _ensure_media_storage(capability)
     if body.idempotency_key:
         existing = db.query(ProviderJobRecord).filter(
             ProviderJobRecord.owner_id == user.id,
