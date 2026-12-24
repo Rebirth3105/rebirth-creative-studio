@@ -141,7 +141,16 @@ function makeWav(seconds = 4, sampleRate = 44100) {
 
     await page.locator('#startAudioVisualizer').click();
     await page.getByText('Recording real-time audio-reactive video locally…').waitFor({ timeout: 10000 });
-    await page.waitForTimeout(1800);
+    // Wait for the source media clock, not an arbitrary wall-clock delay. CI
+    // can be CPU-throttled; a fixed sleep can stop MediaRecorder before the
+    // audio element has actually advanced, yielding a valid but too-short clip.
+    await page.waitForFunction(() => {
+      const audio = document.querySelector('#visualizerAudio');
+      return audio && Number.isFinite(audio.currentTime) && audio.currentTime >= 1.5;
+    }, null, { timeout: 15000 });
+    // Allow the recorder to flush a few additional video frames after the
+    // source-clock threshold before stopping the capture.
+    await page.waitForTimeout(250);
     await page.locator('#stopAudioVisualizer').click();
     await page.getByText(/Visualizer video recorded as WebM/).waitFor({ timeout: 10000 });
 
