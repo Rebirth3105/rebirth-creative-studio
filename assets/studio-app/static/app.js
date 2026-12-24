@@ -658,7 +658,10 @@ async function loadCloudProjects(){
 }
 
 async function openCloudProject(id){
+    if(!confirm('Open this cloud project? Your current local project will be backed up in this browser before switching.'))return;
     try{
+        const current=localStorage.getItem('rebirthStudioProject');
+        if(current)localStorage.setItem('rebirthStudioPreviousLocalProject',current);
         const data=await studioApi('/api/projects/'+encodeURIComponent(id));
         project={...(data.manifest||{}),cloudId:data.id,cloudManifestOnly:true};
         audioItems=[];
@@ -730,7 +733,7 @@ $('accountLogin').onclick=async()=>{
 
 $('accountLogout').onclick=async()=>{
     try{
-        await studioApi('/api/auth/logout',{method:'POST',body:'{}'});
+        await studioApi('/api/auth/logout',{method:'POST'});
         $('accountStatus').textContent='Signed out.';
         $('cloudProjects').textContent='Sign in to view private cloud projects.';
     }catch(error){
