@@ -3,6 +3,7 @@ import unittest
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
@@ -21,7 +22,7 @@ from assets import (
 from auth_routes import _memory_hits, _memory_lock, get_auth_db, router as auth_router
 from models import Asset, Base, Project, ProviderJob as ProviderJobRecord, User
 from worker import ExternalMediaConsentError, _submit_with_consent_lock
-from providers import Capability
+from providers import Capability, JobState
 from jobs import JobEstimateRequest, _estimate
 
 
@@ -234,14 +235,14 @@ class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
 
             async def submit(self, capability, payload):
                 self.calls += 1
-                return {"submitted": True}
+                return SimpleNamespace(provider_job_id='fake-task', state=JobState.QUEUED, progress=0, result=None)
 
         adapter = StubAdapter()
         submitted = await _submit_with_consent_lock(
             job_id, adapter, Capability.AUDIO_TO_VIDEO,
             {"source_asset_id": str(self.asset_id)}, self.factory,
         )
-        self.assertEqual(submitted, {"submitted": True})
+        self.assertEqual(submitted.provider_job_id, 'fake-task')
         self.assertEqual(adapter.calls, 1)
 
         revoked = await self.client.post(
