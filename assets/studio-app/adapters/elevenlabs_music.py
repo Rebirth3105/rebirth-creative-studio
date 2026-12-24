@@ -113,6 +113,8 @@ class ElevenLabsMusicAdapter:
         if not owner_id:
             raise ValueError("Authenticated owner context is required for media persistence.")
         request_body = build_music_request(capability, payload)
+        storage = S3MediaStorage()
+        storage.assert_ready()
         async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as client:
             response = await client.post(
                 f"{API_BASE}/music",
@@ -124,7 +126,7 @@ class ElevenLabsMusicAdapter:
             raise RuntimeError(f"ElevenLabs Music API returned HTTP {response.status_code}.")
         content_type = response.headers.get("content-type", "audio/mpeg").split(";", 1)[0].lower()
         kind = "instrumental" if capability == Capability.INSTRUMENTAL else "mix"
-        stored = S3MediaStorage().put_bytes(
+        stored = storage.put_bytes(
             owner_id=owner_id,
             project_id=str(project_id) if project_id else None,
             kind=kind,
