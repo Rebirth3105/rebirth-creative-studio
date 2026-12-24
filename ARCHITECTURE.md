@@ -141,7 +141,7 @@ The existing Dockerfile supplies one web process and FFmpeg. The repository has 
 rq worker --url "$REDIS_URL" rebirth-provider-jobs
 ```
 
-The Render web service must receive server-side environment variables from `assets/studio-app/.env.example`. GPU inference is not expected to run inside the current web container; external providers or a separate GPU worker are required. Render deployment, database migration, bucket creation, and paid provider configuration have not been performed.
+The Render web service must receive server-side environment variables from `assets/studio-app/.env.example`. Configure `ALLOWED_ORIGINS` as exact HTTPS origins only (never `*` with credentialed requests). Configure the S3 bucket CORS policy separately to allow the deployed app origin for POST uploads and GET/HEAD downloads. GPU inference is not expected to run inside the current web container; external providers or a separate GPU worker are required. Render deployment, database migration, bucket creation, and paid provider configuration have not been performed.
 
 ## Migration and safety principles
 
