@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import uuid
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta, timezone
@@ -46,6 +47,8 @@ def _validate_characters(characters):
                 or isinstance(item.get("start"), bool)
                 or not isinstance(item.get("end"), (int, float))
                 or isinstance(item.get("end"), bool)
+                or not math.isfinite(float(item["start"]))
+                or not math.isfinite(float(item["end"]))
                 or item["start"] < 0 or item["end"] < item["start"]):
             raise ValueError("Provider returned invalid character timing data.")
         clean.append({
@@ -165,7 +168,7 @@ def process_transcription_job(job_id: str) -> str:
             text_value = str(result.get("text") or "").strip()
             if not text_value or len(text_value) > 500_000 or not result.get("words"):
                 raise ValueError("The speech provider returned an empty transcript or no word timings.")
-            words = _validate_words(result.get("words") or [])
+            words = _validate_words(result.get("words") or [], duration_limit=approved_duration)
             transcript = Transcript(
                 owner_id=task.owner_id,
                 project_id=task.project_id,
