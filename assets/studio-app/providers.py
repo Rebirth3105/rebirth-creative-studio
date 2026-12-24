@@ -121,7 +121,7 @@ class ProviderRegistry:
                 message = "Provider selected but its server-side credential is missing."
             elif provider_id == "elevenlabs" and capability in {Capability.TRANSCRIPTION, Capability.ALIGNMENT}:
                 state = "configured_unverified"
-                message = "Authenticated ElevenLabs transcription and forced-alignment routes are installed; live provider acceptance is still required."
+                message = "ElevenLabs Scribe transcription adapter is installed; live provider acceptance is still required."
             elif adapter is None:
                 state = "adapter_unavailable"
                 message = "Credentials are present, but no compatible provider adapter is installed."
