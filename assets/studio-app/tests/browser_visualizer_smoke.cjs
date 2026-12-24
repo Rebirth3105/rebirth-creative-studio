@@ -156,10 +156,10 @@ function makeWav(seconds = 4, sampleRate = 44100) {
       Math.abs(editState[0].trimEnd - 1.75) < 0.001 &&
       Math.abs(editState[0].fadeIn - 0.5) < 0.001,
       `First split segment did not preserve trim/fade-in: ${JSON.stringify(editState[0])}`);
-    assert(Math.abs(editState[2].trimStart - 1.75) < 0.001 &&
-      Math.abs(editState[2].trimEnd - 3.75) < 0.001 &&
-      Math.abs(editState[2].startOffset - 1.5) < 0.001,
-      `Second split segment has incorrect source/timeline bounds: ${JSON.stringify(editState[2])}`);
+    assert(Math.abs(editState[1].trimStart - 1.75) < 0.001 &&
+      Math.abs(editState[1].trimEnd - 3.75) < 0.001 &&
+      Math.abs(editState[1].startOffset - 1.5) < 0.001,
+      `Second split segment has incorrect source/timeline bounds: ${JSON.stringify(editState[1])}`);
     assert(await page.evaluate(() => audioItems[0].file.size) === sourceBeforeEdit,
       'Non-destructive edits modified the original source file');
 
