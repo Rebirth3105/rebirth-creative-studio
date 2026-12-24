@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import os
 import hashlib
+import hmac
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -129,6 +131,70 @@ def _consent_disclosure(provider: str, purpose: str = CONSENT_PURPOSE) -> dict[s
     return {**policy, "provider": provider, "purpose": purpose,
             "consent_text_version": version, "consent_text": text,
             "consent_text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+
+
+def create_provider_source_url(asset_id: uuid.UUID | str, expires_seconds: int = 900) -> str:
+    """Create a short-lived bearer URL that supports both HEAD and GET.
+
+    S3 presigned GET URLs are not guaranteed to accept the HEAD request Runway
+    performs before downloading an input. This application proxy validates a
+    narrowly scoped HMAC token and serves only a verified source_image asset.
+    """
+    base_url = os.getenv("APP_BASE_URL", "").strip().rstrip("/")
+    if not base_url.startswith("https://"):
+        raise RuntimeError("APP_BASE_URL must be HTTPS before external provider media transfer is enabled.")
+    secret = os.getenv("AUTH_SECRET_KEY", "").strip()
+    if len(secret) < 32:
+        raise RuntimeError("AUTH_SECRET_KEY must be configured before external provider media transfer is enabled.")
+    parsed_asset_id = uuid.UUID(str(asset_id))
+    expires = int(time.time()) + min(max(int(expires_seconds), 60), 900)
+    message = f"{parsed_asset_id}:{expires}".encode("utf-8")
+    signature = hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
+    return f"{base_url}/api/assets/provider-media/{parsed_asset_id}?expires={expires}&signature={signature}"
+
+
+@router.api_route("/provider-media/{asset_id}", methods=["GET", "HEAD"])
+def serve_provider_source_media(
+    asset_id: str, expires: int = Query(...), signature: str = Query(...),
+    db: Session = Depends(get_auth_db),
+):
+    """Serve one temporary, consent-authorized image to the external provider."""
+    try:
+        parsed_id = uuid.UUID(asset_id)
+    except ValueError:
+        raise HTTPException(404, "Source image not found.")
+    now = int(time.time())
+    secret = os.getenv("AUTH_SECRET_KEY", "").strip()
+    if not secret or expires < now or expires > now + 900:
+        raise HTTPException(403, "Provider media URL is expired or invalid.")
+    expected = hmac.new(
+        secret.encode("utf-8"), f"{parsed_id}:{expires}".encode("utf-8"), hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected, signature):
+        raise HTTPException(403, "Provider media URL is expired or invalid.")
+    asset = db.query(Asset).filter(
+        Asset.id == parsed_id, Asset.kind == "source_image", Asset.status == "READY",
+    ).first()
+    if asset is None or asset.mime_type not in {"image/jpeg", "image/png"} or asset.size_bytes > 16 * 1024 * 1024:
+        raise HTTPException(404, "Eligible source image not found.")
+    try:
+        storage = S3MediaStorage()
+        head = storage.head(asset.storage_key)
+        if head["size_bytes"] != asset.size_bytes or head["content_type"] != asset.mime_type:
+            raise HTTPException(409, "Source image storage metadata no longer matches the verified asset.")
+        headers = {
+            "Content-Type": asset.mime_type,
+            "Content-Length": str(asset.size_bytes),
+            "Cache-Control": "private, no-store, max-age=0",
+            "X-Content-Type-Options": "nosniff",
+        }
+        if Request.scope if False else False:
+            pass
+        return headers, storage
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "Private source image storage is unavailable.")
 
 
 class ExternalMediaConsentRequest(BaseModel):
