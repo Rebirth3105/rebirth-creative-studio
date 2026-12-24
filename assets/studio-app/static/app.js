@@ -1258,6 +1258,8 @@ let lastGeneratedAudioAssetId=null;
 let activeAILyricsJobId=null;
 let activeMusicJobId=null;
 let activeTextVideoJobId=null;
+let activeImageVideoJobId=null;
+let currentImageConsentPolicy=null;
 
 async function loadProviderJobs(){
     const container=$('cloudJobs');
@@ -1632,6 +1634,351 @@ $('cancelTextVideo').onclick=async()=>{
     }catch(error){$('textVideoStatus').textContent='Cancellation not confirmed: '+error.message;}
 };
 
+function renderImageSourceOptions(){
+    const select=$('imageVideoSourceAsset');if(!select)return;
+    const previous=select.value;select.replaceChildren();
+    const images=(project.sourceAssets||[]).filter(item=>item.id&&item.kind==='source_image');
+    if(!images.length){const option=document.createElement('option');option.value='';option.textContent='Upload a JPEG or PNG image first';select.append(option);return;}
+    images.forEach(item=>{const option=document.createElement('option');option.value=item.id;option.textContent=item.fileName||item.name||('Image '+item.id.slice(0,8));select.append(option);});
+    select.value=images.some(item=>item.id===previous)?previous:images[0].id;
+}
+async function uploadImageToCloud(){
+    const button=$('uploadImageCloud'),status=$('imageUploadStatus'),file=$('imageVideoFile').files[0];
+    if(!file){status.textContent='Choose a JPEG or PNG image first.';return;}
+    if(!$('imageVideoUploadRights').checked){status.textContent='Confirm your rights or permission to store this image.';return;}
+    const mime=file.type.toLowerCase();
+    if(!['image/jpeg','image/png'].includes(mime)){status.textContent='Only JPEG and PNG source images are accepted for this workflow.';return;}
+    if(file.size>20*1024*1024){status.textContent='Choose an image no larger than 20 MiB.';return;}
+    button.disabled=true;
+    try{
+        const saved=await saveCloudProject();
+        if(!saved||!project.cloudId)throw Error('Sign in and save a cloud project before uploading.');
+        const intent=await studioApi('/api/assets/upload-intents',{method:'POST',body:JSON.stringify({
+            project_id:project.cloudId,kind:'source_image',content_type:mime,size_bytes:file.size,rights_confirmed:true
+        })});
+        const form=new FormData();
+        Object.entries(intent.upload.fields||{}).forEach(([key,value])=>form.append(key,value));
+        form.append('file',file,file.name);
+        const response=await fetch(intent.upload.url,{method:'POST',body:form,credentials:'omit'});
+        if(!response.ok)throw Error('Private image upload failed with HTTP '+response.status+'.');
+        const verified=await studioApi('/api/assets/'+encodeURIComponent(intent.asset_id)+'/complete',{method:'POST'});
+        project.sourceAssets=project.sourceAssets||[];
+        project.sourceAssets.push({id:verified.id,kind:'source_image',fileName:file.name,mimeType:verified.mime_type,sizeBytes:verified.size_bytes});
+        renderImageSourceOptions();persist();
+        if(!await saveCloudProject())throw Error('Image uploaded and verified, but project manifest update failed.');
+        status.textContent='Image uploaded, verified and linked to private project storage. It has not been sent to Runway.';
+        $('imageVideoUploadRights').checked=false;
+    }catch(error){status.textContent='Image upload failed: '+error.message;}
+    finally{button.disabled=false;}
+}
+$('uploadImageCloud').onclick=uploadImageToCloud;
+$('imageVideoSourceAsset').addEventListener('change',()=>{currentImageConsentPolicy=null;$('imageConsentDetails').hidden=true;$('imageConsentStatus').textContent='Review the disclosure again for the selected source image.';});
+$('loadImageConsentPolicy').onclick=async()=>{
+    const assetId=$('imageVideoSourceAsset').value,status=$('imageConsentStatus');
+    if(!assetId){status.textContent='Upload and select a verified source image first.';return;}
+    try{
+        const data=await studioApi('/api/assets/consent-policies?purpose=image_to_video');
+        const policy=(data.providers||[])[0];
+        if(!policy)throw Error(data.message||'No reviewed image-to-video provider is configured.');
+        currentImageConsentPolicy=policy;
+        $('imageConsentDisclosure').textContent=policy.consent_text;
+        $('imageConsentDetails').hidden=false;
+        $('imageConsentRights').checked=false;$('imageConsentAuthorize').checked=false;
+        const existing=await studioApi('/api/assets/consents?asset_id='+encodeURIComponent(assetId));
+        const active=(existing.consents||[]).find(x=>x.provider===policy.provider&&x.purpose==='image_to_video'&&!x.revoked_at);
+        status.textContent=active?'Active image-specific consent already exists for this asset.':'Review the disclosure and grant consent before any image is transferred.';
+        $('grantImageConsent').disabled=!!active;
+    }catch(error){currentImageConsentPolicy=null;$('imageConsentDetails').hidden=true;status.textContent='Image processing unavailable: '+error.message;}
+};
+$('grantImageConsent').onclick=async()=>{
+    const policy=currentImageConsentPolicy,assetId=$('imageVideoSourceAsset').value,status=$('imageConsentStatus');
+    if(!policy||!assetId)return;
+    if(!$('imageConsentRights').checked||!$('imageConsentAuthorize').checked){status.textContent='Both rights confirmation and explicit provider authorization are required.';return;}
+    const button=$('grantImageConsent');button.disabled=true;
+    try{
+        const result=await studioApi('/api/assets/consents',{method:'POST',body:JSON.stringify({
+            asset_id:assetId,provider:policy.provider,purpose:policy.purpose,
+            consent_text_version:policy.consent_text_version,rights_confirmed:true,authorize_external_processing:true
+        })});
+        status.textContent='Consent recorded for '+result.provider+', this exact source image and image-to-video purpose. No image has been transferred.';
+    }catch(error){status.textContent='Consent was not recorded: '+error.message;button.disabled=false;}
+};
+async function generateImageVideo(){
+    const button=$('generateImageVideo'),status=$('imageVideoStatus'),assetId=$('imageVideoSourceAsset').value;
+    button.disabled=true;$('generatedVideoDownload').hidden=true;
+    try{
+        if(!assetId)throw Error('Upload and select a verified source image first.');
+        if(!String($('imageVideoPrompt').value||'').trim())throw Error('Enter a motion prompt first.');
+        const consent=await studioApi('/api/assets/consents?asset_id='+encodeURIComponent(assetId));
+        if(!(consent.consents||[]).some(x=>x.provider==='runway'&&x.purpose==='image_to_video'&&!x.revoked_at))
+            throw Error('Review the image disclosure and grant consent for this exact source image first.');
+        const saved=await saveCloudProject();
+        if(!saved||!project.cloudId)throw Error('Sign in and save this project to the cloud before generation.');
+        const request={project_id:project.cloudId,provider:'runway',capability:'image_to_video',payload:{
+            source_asset_id:assetId,promptText:$('imageVideoPrompt').value.trim(),
+            duration:Number($('imageVideoDuration').value),ratio:$('imageVideoRatio').value
+        }};
+        status.textContent='Checking Runway Gen-4 Turbo availability and calculating the estimate…';
+        const estimate=await studioApi('/api/jobs/estimate',{method:'POST',body:JSON.stringify(request)});
+        const approved=confirm('Generate video from this image with Runway Gen-4 Turbo?\nEstimated cost: 
+    const asset=(project.generatedAssets||[]).filter(x=>x.kind==='audio_visualizer_video'&&x.id).pop();
+    if(!asset){$('audioVisualizerStatus').textContent='No saved visualizer video is linked to this project.';return;}
+    try{
+        const signed=await studioApi('/api/assets/'+encodeURIComponent(asset.id)+'/download');
+        const response=await fetch(signed.url);
+        if(!response.ok)throw Error('Could not download the saved visualizer asset.');
+        const blob=await response.blob();
+        const file=new File([blob],asset.fileName||'rebirth-audio-visualizer.webm',{type:blob.type||'video/webm'});
+        const url=URL.createObjectURL(blob);
+        videoItems.push({name:file.name,file,url,duration:0});
+        renderVideoTracks();
+        $('videoPreview').src=url;
+        $('audioVisualizerStatus').textContent='Saved visualizer reopened from private cloud storage. The original cloud asset remains unchanged.';
+    }catch(error){$('audioVisualizerStatus').textContent='Could not reopen saved visualizer: '+error.message;}
+}
+$('openSavedVisualizer').onclick=openSavedVisualizer;
+
+async function uploadImportedAudioToCloud(){
+    const status=$('cloudAudioStatus');
+    const button=$('uploadAudioCloud');
+    if(!$('cloudAudioRights').checked){
+        status.textContent='Confirm that you have rights or permission to store these audio files.';
+        return;
+    }
+    if(!audioItems.length||audioItems.some(item=>!item.file)){
+        status.textContent='Import one or more audio files before uploading.';
+        return;
+    }
+    button.disabled=true;
+    try{
+        const saved=await saveCloudProject();
+        if(!saved||!project.cloudId)throw Error('Sign in and save this project to the cloud before uploading.');
+        const uploaded=[];
+        for(let index=0;index<audioItems.length;index++){
+            const file=audioItems[index].file;
+            const extension=String(file.name||'').toLowerCase().split('.').pop();
+            const rawMime=file.type||({mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',mp4:'audio/mp4',webm:'audio/webm'}[extension]||'');
+            const mime=({'audio/mp3':'audio/mpeg','audio/wave':'audio/wav','audio/x-m4a':'audio/mp4'}[rawMime]||rawMime);
+            if(!['audio/mpeg','audio/wav','audio/x-wav','audio/mp4','audio/webm'].includes(mime)){
+                throw Error('Unsupported audio format for '+file.name+'. Use MP3, WAV, M4A or WebM.');
+            }
+            status.textContent='Preparing private upload '+(index+1)+' of '+audioItems.length+': '+file.name;
+            const intent=await studioApi('/api/assets/upload-intents',{
+                method:'POST',
+                body:JSON.stringify({
+                    project_id:project.cloudId,
+                    kind:'source_audio',
+                    content_type:mime,
+                    size_bytes:file.size,
+                    rights_confirmed:true
+                })
+            });
+            const form=new FormData();
+            Object.entries(intent.upload.fields||{}).forEach(([key,value])=>form.append(key,value));
+            form.append('file',file,file.name);
+            const response=await fetch(intent.upload.url,{method:'POST',body:form,credentials:'omit'});
+            if(!response.ok)throw Error('Private object upload failed with HTTP '+response.status+'.');
+            status.textContent='Verifying uploaded file '+(index+1)+' of '+audioItems.length+'…';
+            const verified=await studioApi('/api/assets/'+encodeURIComponent(intent.asset_id)+'/complete',{method:'POST'});
+            uploaded.push({
+                id:verified.id,
+                kind:verified.kind,
+                fileName:file.name,
+                mimeType:verified.mime_type,
+                sizeBytes:verified.size_bytes
+            });
+        }
+        project.sourceAssets=project.sourceAssets||[];
+        project.sourceAssets.push(...uploaded);
+        renderConsentAssetOptions();
+        renderCloudVisualizerAssets();
+        persist();
+        const cloudSaved=await saveCloudProject();
+        status.textContent=cloudSaved
+            ?uploaded.length+' source audio file(s) uploaded, verified and linked to the cloud project. They were not sent to an AI provider.'
+            :uploaded.length+' source audio file(s) were uploaded and verified; cloud manifest update failed.';
+        $('cloudAudioRights').checked=false;
+    }catch(error){
+        status.textContent='Cloud audio upload failed: '+error.message;
+    }finally{button.disabled=false;}
+}
+
+$('uploadAudioCloud').onclick=uploadImportedAudioToCloud;
+
+let currentExternalConsentPolicy=null,activeExternalConsentId=null;
+function renderConsentAssetOptions(){
+    const select=$('consentAudioAsset');if(!select)return;
+    const previous=select.value;select.replaceChildren();
+    const assets=[
+        ...(project.sourceAssets||[]).filter(item=>item.id&&['source_audio','recording','mix','vocal','instrumental','stem'].includes(item.kind)),
+        ...(project.generatedAssets||[]).filter(item=>item.id&&['generated_audio','instrumental','mix'].includes(item.kind))
+    ];
+    if(!assets.length){const option=document.createElement('option');option.value='';option.textContent='Upload audio to private cloud storage first';select.append(option);return;}
+    assets.forEach(item=>{const option=document.createElement('option');option.value=item.id;option.textContent=item.fileName||item.name||('Audio asset '+item.id.slice(0,8));select.append(option);});
+    select.value=assets.some(item=>item.id===previous)?previous:assets[0].id;
+}
+$('consentAudioAsset').onchange=()=>{
+    currentExternalConsentPolicy=null;activeExternalConsentId=null;
+    $('consentPolicyDetails').hidden=true;$('revokeExternalMediaConsent').hidden=true;
+    $('grantExternalMediaConsent').disabled=true;
+    $('consentStatus').textContent='Review the provider disclosure again for the selected audio asset.';
+};
+function renderCloudVisualizerAssets(){
+    const select=$('cloudVisualizerAudioAsset');if(!select)return;
+    const previous=select.value;select.replaceChildren();
+    const assets=[
+        ...(project.sourceAssets||[]).filter(item=>item.id&&['source_audio','recording','mix','vocal','instrumental','stem'].includes(item.kind)),
+        ...(project.generatedAssets||[]).filter(item=>item.id&&['generated_audio','instrumental','mix'].includes(item.kind))
+    ];
+    if(!assets.length){const option=document.createElement('option');option.value='';option.textContent='No saved audio assets listed';select.append(option);return;}
+    assets.forEach(item=>{const option=document.createElement('option');option.value=item.id;option.textContent=item.fileName||item.name||item.kind||('Audio asset '+item.id.slice(0,8));select.append(option);});
+    select.value=assets.some(item=>item.id===previous)?previous:assets[0].id;
+}
+async function openCloudAudioForVisualizer(){
+    const id=$('cloudVisualizerAudioAsset').value,status=$('audioVisualizerStatus');
+    if(!id){status.textContent='No saved audio asset is available in this cloud project.';return;}
+    try{
+        const signed=await studioApi('/api/assets/'+encodeURIComponent(id)+'/download');
+        const response=await fetch(signed.url);
+        if(!response.ok)throw Error('Could not download the selected private audio asset.');
+        const blob=await response.blob();
+        const extension=(blob.type||signed.mime_type||'audio/mpeg').includes('wav')?'wav':((blob.type||signed.mime_type||'').includes('mp4')?'m4a':'mp3');
+        const file=new File([blob],'saved-project-audio-'+Date.now()+'.'+extension,{type:blob.type||signed.mime_type||'audio/mpeg'});
+        const url=URL.createObjectURL(blob);
+        const duration=await new Promise(resolve=>{
+            const probe=new Audio();probe.preload='metadata';
+            probe.onloadedmetadata=()=>resolve(Number.isFinite(probe.duration)?probe.duration:0);
+            probe.onerror=()=>resolve(0);probe.src=url;
+        });
+        audioItems.push({name:file.name,url,file,duration});
+        renderTracks();
+        $('visualizerAudioSource').value=String(audioItems.length-1);
+        setVisualizerAudioSource();
+        status.textContent='Saved cloud audio loaded into the local visualizer. It was downloaded from your private project storage, not sent to an AI provider.';
+    }catch(error){status.textContent='Could not load saved audio: '+error.message;}
+}
+$('openCloudAudioForVisualizer').onclick=openCloudAudioForVisualizer;
+
+async function loadExternalConsentPolicy(){
+    const status=$('consentStatus'),assetId=$('consentAudioAsset').value;
+    if(!assetId){status.textContent='Upload and verify an audio file in private cloud storage first.';return;}
+    try{
+        status.textContent='Loading the currently configured provider disclosure…';
+        const data=await studioApi('/api/assets/consent-policies?purpose=audio_to_video');
+        const policy=(data.providers||[])[0];
+        if(!policy)throw Error(data.message||'No reviewed audio-to-video provider is configured. No external transfer is available.');
+        currentExternalConsentPolicy=policy;
+        $('consentProviderName').textContent='Provider: '+policy.name+' ('+policy.provider+') · Purpose: '+policy.purpose;
+        $('consentReason').textContent='Why this provider receives the file: '+policy.reason;
+        $('consentDataShared').replaceChildren();
+        (policy.data_shared||[]).forEach(item=>{const li=document.createElement('li');li.textContent=item;$('consentDataShared').append(li);});
+        $('consentRetention').textContent=policy.retention;
+        $('consentPrivacyLink').href=policy.privacy_url;
+        $('consentDisclosureText').textContent=policy.consent_text;
+        $('consentPolicyDetails').hidden=false;
+        $('consentRightsConfirmed').checked=false;$('consentExternalAuthorized').checked=false;
+        $('grantExternalMediaConsent').disabled=false;
+        const prior=await studioApi('/api/assets/consents?asset_id='+encodeURIComponent(assetId));
+        const active=(prior.consents||[]).find(item=>item.provider===policy.provider&&item.revoked_at===null);
+        activeExternalConsentId=active?.id||null;
+        $('revokeExternalMediaConsent').hidden=!activeExternalConsentId;
+        $('grantExternalMediaConsent').disabled=!!activeExternalConsentId;
+        status.textContent=activeExternalConsentId
+            ?'Active consent exists for this exact asset/provider/purpose. You may revoke it below.'
+            :'No active consent. Review the disclosure and tick both confirmations to authorize external processing.';
+    }catch(error){currentExternalConsentPolicy=null;$('consentPolicyDetails').hidden=true;status.textContent='External processing unavailable: '+error.message;}
+}
+$('loadConsentPolicy').onclick=loadExternalConsentPolicy;
+$('grantExternalMediaConsent').onclick=async()=>{
+    const policy=currentExternalConsentPolicy,assetId=$('consentAudioAsset').value,status=$('consentStatus');
+    if(!policy||!assetId)return;
+    if(!$('consentRightsConfirmed').checked||!$('consentExternalAuthorized').checked){status.textContent='Both rights confirmation and explicit provider authorization are required.';return;}
+    const button=$('grantExternalMediaConsent');button.disabled=true;
+    try{
+        const result=await studioApi('/api/assets/consents',{method:'POST',body:JSON.stringify({
+            asset_id:assetId,provider:policy.provider,purpose:policy.purpose,
+            consent_text_version:policy.consent_text_version,
+            rights_confirmed:true,authorize_external_processing:true
+        })});
+        activeExternalConsentId=result.id;
+        $('revokeExternalMediaConsent').hidden=false;
+        status.textContent='Consent recorded for '+result.provider+', this exact audio asset and audio-to-video purpose only. No file has been transferred.';
+    }catch(error){status.textContent='Consent was not recorded: '+error.message;button.disabled=false;}
+};
+$('revokeExternalMediaConsent').onclick=async()=>{
+    if(!activeExternalConsentId)return;
+    try{
+        await studioApi('/api/assets/consents/'+encodeURIComponent(activeExternalConsentId)+'/revoke',{method:'POST'});
+        activeExternalConsentId=null;$('revokeExternalMediaConsent').hidden=true;
+        $('grantExternalMediaConsent').disabled=false;
+        $('consentStatus').textContent='Consent revoked. Future submissions for this asset/provider/purpose will be denied.';
+    }catch(error){$('consentStatus').textContent='Could not revoke consent: '+error.message;}
+};
+renderConsentAssetOptions();
+
+$('saveVisualizerCloud').onclick=async()=>{
+    const status=$('visualizerCloudStatus'),button=$('saveVisualizerCloud');
+    if(!visualizerLastBlob){status.textContent='Record a visualizer video before saving it.';return;}
+    if(!$('visualizerCloudRights').checked){status.textContent='Confirm your rights to store this visualizer first.';return;}
+    button.disabled=true;
+    try{
+        const saved=await saveCloudProject();
+        if(!saved||!project.cloudId)throw Error('Sign in and save this project to the cloud first.');
+        const file=new File([visualizerLastBlob],'rebirth-audio-visualizer.webm',{type:'video/webm'});
+        const intent=await studioApi('/api/assets/upload-intents',{method:'POST',body:JSON.stringify({
+            project_id:project.cloudId,kind:'generated_video',content_type:'video/webm',
+            size_bytes:file.size,rights_confirmed:true
+        })});
+        const form=new FormData();
+        Object.entries(intent.upload.fields||{}).forEach(([key,value])=>form.append(key,value));
+        form.append('file',file,file.name);
+        const response=await fetch(intent.upload.url,{method:'POST',body:form,credentials:'omit'});
+        if(!response.ok)throw Error('Private video upload failed with HTTP '+response.status+'.');
+        const verified=await studioApi('/api/assets/'+encodeURIComponent(intent.asset_id)+'/complete',{method:'POST'});
+        project.generatedAssets=project.generatedAssets||[];
+        project.generatedAssets.push({id:verified.id,kind:'audio_visualizer_video',fileName:file.name,mimeType:verified.mime_type,sizeBytes:verified.size_bytes});
+        updateGeneratedAudioButton();
+        const cloudSaved=await saveCloudProject();
+        if(!cloudSaved)throw Error('The video was uploaded and verified, but the project manifest update failed. Its asset ID is '+verified.id+'.');
+        status.textContent='Visualizer video uploaded, verified and linked to the private cloud project. It was generated locally and was not sent to an AI provider.';
+        $('visualizerCloudRights').checked=false;
+    }catch(error){status.textContent='Could not save visualizer to cloud: '+error.message;button.disabled=false;}
+};
++estimate.estimated_cost_usd+' USD ('+estimate.details.credits+' credits)\nDuration: '+estimate.details.duration_seconds+' seconds\nContinue?');
+        if(!approved){status.textContent='Cancelled before submission. No provider job was created.';return;}
+        const key=(window.crypto&&window.crypto.randomUUID)?window.crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(16).slice(2);
+        const job=await studioApi('/api/jobs',{method:'POST',body:JSON.stringify({...request,confirm_cost:true,confirmed_cost_usd:estimate.estimated_cost_usd,idempotency_key:key})});
+        activeImageVideoJobId=job.id;$('cancelImageVideo').disabled=false;await loadProviderJobs();
+        status.textContent='Runway image-to-video job '+job.id+' is '+job.state+'.';
+        for(let attempt=0;attempt<1440;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,5000));
+            const current=await studioApi('/api/jobs/'+encodeURIComponent(job.id));
+            status.textContent='Image-to-video job state: '+current.state+'.';
+            if(current.state==='COMPLETED'){
+                if(!current.result_asset_id)throw Error('Video completed without a persisted asset record.');
+                const download=await studioApi('/api/assets/'+encodeURIComponent(current.result_asset_id)+'/download');
+                $('generatedVideoPreview').src=download.url;$('generatedVideoPreview').load();
+                $('generatedVideoDownload').href=download.url;$('generatedVideoDownload').hidden=false;
+                $('generatedVideoDownload').textContent='Download generated MP4 (link expires in five minutes)';
+                project.generatedAssets=project.generatedAssets||[];
+                project.generatedAssets.push({id:current.result_asset_id,kind:'generated_video',provider:'runway',capability:'image_to_video'});
+                persist();const cloudSaved=await saveCloudProject();
+                status.textContent=cloudSaved?'Runway returned a generated video asset. Preview and short-lived download link are ready.':'Video generated; local manifest update failed.';
+                await loadProviderJobs();return;
+            }
+            if(current.state==='FAILED'||current.state==='CANCELLED')throw Error(current.error_message||('Provider job ended with state '+current.state+'.'));
+        }
+        throw Error('Status polling reached the two-hour limit. The durable job remains available in cloud job history.');
+    }catch(error){status.textContent='Image-to-video unavailable: '+error.message;}
+    finally{activeImageVideoJobId=null;$('cancelImageVideo').disabled=true;button.disabled=false;}
+}
+$('generateImageVideo').onclick=generateImageVideo;
+$('cancelImageVideo').onclick=async()=>{
+    if(!activeImageVideoJobId)return;
+    try{const result=await studioApi('/api/jobs/'+encodeURIComponent(activeImageVideoJobId)+'/cancel',{method:'POST'});$('imageVideoStatus').textContent='Cancellation state: '+result.state+'.';await loadProviderJobs();}
+    catch(error){$('imageVideoStatus').textContent='Cancellation not confirmed: '+error.message;}
+};
+renderImageSourceOptions();
 
 async function openSavedVisualizer(){
     const asset=(project.generatedAssets||[]).filter(x=>x.kind==='audio_visualizer_video'&&x.id).pop();
