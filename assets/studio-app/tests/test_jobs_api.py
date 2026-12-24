@@ -128,6 +128,24 @@ class ProviderJobApiTests(unittest.IsolatedAsyncioTestCase):
             },
         }
 
+    async def test_postgres_submission_lock_serializes_budget_reservations(self):
+        from unittest.mock import Mock
+        from jobs import _lock_submission_budget
+        import uuid
+
+        owner_id = uuid.uuid4()
+        db = Mock()
+        db.get_bind.return_value.dialect.name = "postgresql"
+        db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = (owner_id,)
+
+        _lock_submission_budget(owner_id, db)
+
+        db.execute.assert_called_once()
+        statement = str(db.execute.call_args.args[0])
+        self.assertIn("pg_advisory_xact_lock", statement)
+        db.query.assert_called_once()
+        db.query.return_value.filter.return_value.with_for_update.assert_called_once()
+
     async def test_estimate_confirmation_submission_status_and_cancel(self):
         estimated = await self.client.post("/api/jobs/estimate", json=self._payload())
         self.assertEqual(estimated.status_code, 200, estimated.text)
