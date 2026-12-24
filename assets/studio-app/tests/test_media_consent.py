@@ -356,6 +356,12 @@ class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(fetched.content, image_bytes)
             denied = await self.client.get(path + "&signature=bad")
             self.assertEqual(denied.status_code, 403)
+            with self.factory() as db:
+                current_consent = db.query(ConsentRecord).filter_by(id=consent_id).one()
+                current_consent.revoked_at = datetime.now(timezone.utc)
+                db.commit()
+            revoked = await self.client.head(path)
+            self.assertEqual(revoked.status_code, 403)
 
     async def test_disclosure_hash_covers_provider_data_and_retention_details(self):
         original = _consent_disclosure("runway")["consent_text_sha256"]
