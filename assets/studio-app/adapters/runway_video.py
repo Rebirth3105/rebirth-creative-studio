@@ -72,7 +72,7 @@ def _allowed_output_host(url: str) -> bool:
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         return False
     hostname = parsed.hostname.lower()
-    configured = os.getenv("RUNWAY_OUTPUT_ALLOWED_HOSTS", "runwayml.com,runwayml.ai")
+    configured = os.getenv("RUNWAY_OUTPUT_ALLOWED_HOSTS", "runwayml.com,runwayml.ai,cloudfront.net")
     allowed = [item.strip().lower().lstrip(".") for item in configured.split(",") if item.strip()]
     return any(hostname == domain or hostname.endswith("." + domain) for domain in allowed)
 
