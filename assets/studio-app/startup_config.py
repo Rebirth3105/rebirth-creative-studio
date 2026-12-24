@@ -33,6 +33,14 @@ def validate_startup_configuration(env: Mapping[str, str] | None = None) -> list
         if values.get("ENVIRONMENT", "").lower() == "production" and parsed.scheme != "https":
             raise ValueError("APP_BASE_URL must use HTTPS in production.")
 
+    origins = [item.strip() for item in values.get("ALLOWED_ORIGINS", "").split(",") if item.strip()]
+    for origin in origins:
+        parsed_origin = urlparse(origin)
+        if origin == "*" or parsed_origin.scheme not in {"http", "https"} or not parsed_origin.netloc or parsed_origin.path not in {"", "/"} or parsed_origin.query or parsed_origin.fragment:
+            raise ValueError("ALLOWED_ORIGINS must contain exact HTTP(S) origins; wildcard origins are not permitted.")
+        if values.get("ENVIRONMENT", "").lower() == "production" and parsed_origin.scheme != "https":
+            raise ValueError("ALLOWED_ORIGINS must use HTTPS in production.")
+
     database_url = values.get("DATABASE_URL", "").strip()
     if database_url and not database_url.startswith(("postgres://", "postgresql://", "postgresql+psycopg://")):
         raise ValueError("DATABASE_URL must point to PostgreSQL.")
