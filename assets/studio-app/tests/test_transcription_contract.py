@@ -1,6 +1,6 @@
 import unittest
 
-from transcription import _validate_words
+from transcription import _valid_audio_signature, _validate_words
 from transcription import router
 
 
@@ -28,6 +28,23 @@ class TranscriptionContractTests(unittest.TestCase):
     def test_rejects_end_before_start(self):
         with self.assertRaises(ValueError):
             _validate_words([{"text": "bad", "start": 0.5, "end": 0.4}])
+
+
+    def test_validates_wav_signature(self):
+        wav = b"RIFF" + (b"\\x00" * 4) + b"WAVE" + (b"\\x00" * 64)
+        self.assertTrue(_valid_audio_signature("audio/wav", wav))
+        self.assertFalse(_valid_audio_signature("audio/wav", b"not-a-wav" + (b"\\x00" * 80)))
+
+    def test_validates_mp3_signature(self):
+        self.assertTrue(_valid_audio_signature("audio/mpeg", b"ID3" + (b"\\x00" * 32)))
+        self.assertFalse(_valid_audio_signature("audio/mpeg", b"RIFF" + (b"\\x00" * 32)))
+
+    def test_rejects_unknown_audio_mime_type(self):
+        self.assertFalse(_valid_audio_signature("audio/ogg", b"OggS" + (b"\\x00" * 32)))
+
+    def test_rejects_malformed_word_entries(self):
+        with self.assertRaises(ValueError):
+            _validate_words([None])
 
     def test_transcription_routes_are_registered(self):
         paths = {route.path for route in router.routes}
