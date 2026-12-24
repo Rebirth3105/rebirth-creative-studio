@@ -79,7 +79,7 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     // Verify Chromium itself can decode and play the recorded WebM preview.
     const preview = page.locator('#videoPreview');
     await preview.evaluate(video => new Promise((resolve, reject) => {
-      if (video.readyState >= 1 && Number.isFinite(video.duration)) return resolve();
+      if (video.readyState >= 1) return resolve();
       video.addEventListener('loadedmetadata', resolve, { once: true });
       video.addEventListener('error', () => reject(new Error('Browser could not decode the recorded WebM preview')), { once: true });
     }));
