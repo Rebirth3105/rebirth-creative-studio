@@ -36,6 +36,10 @@ This is an initial architecture-selection review, not a claim that any provider 
 - Current Render Docker image is a Python 3.11 web container with FFmpeg. It does not provision GPU, model weights, PostgreSQL, Redis, object storage, or workers.
 - Large model inference should run on a separately provisioned GPU worker or hosted inference API. The web service should orchestrate jobs and store metadata only.
 
+## Implemented adapter boundary
+
+The branch now contains `adapters/elevenlabs_music.py`. It calls the official `POST /v1/music` endpoint, uses `music_v2_5` composition plans for lyric-led full songs, forces instrumental mode for instrumental requests, validates section durations and singing directions, and writes returned audio to a private S3 bucket before marking the job complete. The worker refuses provider execution unless an estimated cost and explicit approval timestamp are stored. It does not support isolated vocal-only generation; that capability remains unavailable. No API request has been sent from this environment because no credentials or cost approval were provided.
+
 ## Integration decisions
 1. Keep singing and speech as separate capabilities and adapters.
 2. Consider Eleven Music v2.5 for hosted full-song/instrumental generation after paid account, plan rights, terms, cost confirmation, and credentials.
