@@ -527,6 +527,7 @@ $('importProject').onchange=async e=>{
         project=p;
         project.cloudManifestOnly=false;
         delete project.cloudId;
+        delete project.cloudVersion;
 
         $('lyricsText').value=p.lyrics||'';
         $('songTitle').value=p.songTitle||'';
@@ -663,7 +664,7 @@ async function openCloudProject(id){
         const current=localStorage.getItem('rebirthStudioProject');
         if(current)localStorage.setItem('rebirthStudioPreviousLocalProject',current);
         const data=await studioApi('/api/projects/'+encodeURIComponent(id));
-        project={...(data.manifest||{}),cloudId:data.id,cloudManifestOnly:true};
+        project={...(data.manifest||{}),cloudId:data.id,cloudVersion:data.version,cloudManifestOnly:true};
         audioItems=[];
         videoItems=[];
         takes=[];
@@ -684,10 +685,13 @@ async function saveCloudProject(){
         persist();
         const manifest=JSON.parse(localStorage.getItem('rebirthStudioProject')||'{}');
         const title=String(project.name||project.songTitle||'Untitled Project').slice(0,240);
-        const body=JSON.stringify({title,manifest});
+        const payload={title,manifest};
+        if(project.cloudId)payload.expected_version=project.cloudVersion||1;
+        const body=JSON.stringify(payload);
         const path=project.cloudId?('/api/projects/'+encodeURIComponent(project.cloudId)):'/api/projects';
         const data=await studioApi(path,{method:project.cloudId?'PUT':'POST',body});
         project.cloudId=data.id;
+        project.cloudVersion=data.version;
         localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
         setStatus('saveState','Saved locally and to private cloud project storage');
         $('accountStatus').textContent='Cloud save complete.';
@@ -754,6 +758,7 @@ $('restoreLocalBackup').onclick=()=>{
         project=JSON.parse(backup);
         project.cloudManifestOnly=true;
         delete project.cloudId;
+        delete project.cloudVersion;
         $('lyricsText').value=project.lyrics||'';
         $('songTitle').value=project.songTitle||'';
         audioItems=[];
