@@ -1673,7 +1673,7 @@ async function uploadImageToCloud(){
     finally{button.disabled=false;}
 }
 $('uploadImageCloud').onclick=uploadImageToCloud;
-$('imageVideoSourceAsset').addEventListener('change',()=>{currentImageConsentPolicy=null;$('imageConsentDetails').hidden=true;$('imageConsentStatus').textContent='Review the disclosure again for the selected source image.';});
+$('imageVideoSourceAsset').addEventListener('change',()=>{currentImageConsentPolicy=null;activeImageConsentId=null;$('imageConsentDetails').hidden=true;$('revokeImageConsent').hidden=true;$('imageConsentStatus').textContent='Review the disclosure again for the selected source image.';});
 $('loadImageConsentPolicy').onclick=async()=>{
     const assetId=$('imageVideoSourceAsset').value,status=$('imageConsentStatus');
     if(!assetId){status.textContent='Upload and select a verified source image first.';return;}
