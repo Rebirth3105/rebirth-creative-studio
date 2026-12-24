@@ -133,8 +133,8 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     // ffprobe's frame view. Decode the video stream through FFmpeg's null
     // muxer and read its progress frame counter instead of trusting timestamps.
     const decodeProgress = execFileSync('ffmpeg', [
-      '-v', 'error', '-i', output, '-map', '0:v:0', '-f', 'null', '-',
-      '-progress', 'pipe:1', '-nostats'
+      '-v', 'error', '-i', output, '-map', '0:v:0',
+      '-progress', 'pipe:1', '-nostats', '-f', 'null', '-'
     ], { encoding: 'utf8' });
     const decodedFrames = decodeProgress.split(/\\r?\\n/).filter(line => line.startsWith('frame='))
       .map(line => Number(line.slice(6))).filter(Number.isFinite).at(-1) || 0;
