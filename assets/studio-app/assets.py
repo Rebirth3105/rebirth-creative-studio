@@ -101,11 +101,15 @@ def _consent_disclosure(provider: str) -> dict[str, Any]:
     policy = CONSENT_POLICIES.get(provider)
     if not policy:
         raise HTTPException(422, "No reviewed external-media disclosure exists for this provider.")
+    data_description = ", ".join(policy["data_shared"])
     text = (
-        f"I authorize {policy['name']} to receive the selected audio and the listed technical metadata "
-        f"for audio-to-video generation only. {policy['retention']} I confirm I have the rights and "
-        "permissions required to submit this media. This authorization applies only to this provider, "
-        "this asset, and this purpose, and may be revoked for future processing."
+        f"I authorize {policy['name']} to receive this selected audio for audio-to-video generation only. "
+        f"Data shared: {data_description}. Reason: {policy['reason']} "
+        f"Retention and processing: {policy['retention']} "
+        f"Provider privacy policy: {policy['privacy_url']} "
+        "I confirm I have the rights and permissions required to submit this media. "
+        "This authorization applies only to this provider, this asset, and this purpose, "
+        "and may be revoked for future processing."
     )
     return {**policy, "provider": provider, "purpose": CONSENT_PURPOSE,
             "consent_text_version": CONSENT_VERSION, "consent_text": text,
