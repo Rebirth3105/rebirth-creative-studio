@@ -575,6 +575,15 @@ async function loadCapabilities(){
             state.textContent=item.state.replaceAll('_',' ');
             state.title=item.message||'';
             row.append(name,state);
+            if(item.provider==='runway'){
+                const attribution=document.createElement('a');
+                attribution.href='https://runway.com';
+                attribution.target='_blank';
+                attribution.rel='noopener noreferrer';
+                attribution.textContent='Powered by Runway';
+                attribution.className='provider-attribution';
+                row.append(attribution);
+            }
             container.append(row);
         }
         if(!container.children.length)container.textContent='No provider capabilities reported.';
