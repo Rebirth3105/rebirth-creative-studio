@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -91,12 +92,12 @@ async def _estimate(body: JobEstimateRequest, user: User, db: Session):
 
 
 def _check_budget(owner_id: uuid.UUID, amount: Decimal, db: Session) -> None:
-    raw_budget = __import__("os").getenv("AI_USER_DAILY_BUDGET_USD", "").strip()
+    raw_budget = os.getenv("AI_USER_DAILY_BUDGET_USD", "").strip()
     if not raw_budget:
         raise HTTPException(503, "AI_USER_DAILY_BUDGET_USD must be configured before paid generation is enabled.")
     try:
         user_budget = Decimal(raw_budget)
-        max_active = int(__import__("os").getenv("MAX_ACTIVE_PROVIDER_JOBS_PER_USER", "3"))
+        max_active = int(os.getenv("MAX_ACTIVE_PROVIDER_JOBS_PER_USER", "3"))
     except Exception:
         raise HTTPException(503, "AI budget or concurrency configuration is invalid.")
     if user_budget <= 0 or max_active < 1:
@@ -116,7 +117,7 @@ def _check_budget(owner_id: uuid.UUID, amount: Decimal, db: Session) -> None:
     if active >= max_active:
         raise HTTPException(429, "The maximum number of active provider jobs has been reached.")
 
-    global_raw = __import__("os").getenv("AI_GLOBAL_DAILY_BUDGET_USD", "").strip()
+    global_raw = os.getenv("AI_GLOBAL_DAILY_BUDGET_USD", "").strip()
     if global_raw:
         try:
             global_budget = Decimal(global_raw)
