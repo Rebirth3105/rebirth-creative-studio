@@ -32,6 +32,16 @@ class TranscriptionContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _validate_words([{"text": "bad", "start": 0.5, "end": 0.4}])
 
+    def test_rejects_non_finite_word_timestamps(self):
+        for start, end in ((float("nan"), 0.4), (0.1, float("inf")), (float("-inf"), 0.2)):
+            with self.subTest(start=start, end=end):
+                with self.assertRaises(ValueError):
+                    _validate_words([{"text": "bad", "start": start, "end": end}])
+
+    def test_rejects_timestamps_beyond_verified_audio_duration(self):
+        with self.assertRaises(ValueError):
+            _validate_words([{"text": "late", "start": 12.1, "end": 12.4}], duration_limit=10)
+
 
     def test_validates_wav_signature(self):
         wav = b"RIFF" + (bytes(4)) + b"WAVE" + (bytes(64))
