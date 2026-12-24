@@ -2,6 +2,7 @@ const $=id=>document.getElementById(id);
 
 let project={name:'Untitled Project',created:new Date().toISOString(),tracks:[],lyrics:'',songTitle:''};
 let takes=[],audioItems=[],videoItems=[],recorder=null,recordChunks=[],recordedBlob=null,recordedUrl=null,timerInt=null,seconds=0,activeAudio=null;
+let projectAudioContext=null,projectPlayback={playing:false,startedAt:0,offset:0,frame:0};
 let visualizerContext=null,visualizerSource=null,visualizerAnalyser=null,visualizerFrame=null,visualizerRecorder=null,visualizerChunks=[],visualizerCanvasStream=null,visualizerAudioDestination=null,visualizerLastBlob=null,visualizerLastUrl=null,visualizerRecordedDuration=0;
 
 function nav(view){
@@ -22,7 +23,7 @@ function setStatus(id,msg){
 function persist(){
     if(!project.cloudManifestOnly){
         project.tracks=[
-            ...audioItems.map(x=>({name:x.name,type:'audio',duration:x.duration||0})),
+            ...audioItems.map(x=>({name:x.name,type:'audio',duration:x.duration||0,startOffset:x.startOffset||0,gain:x.gain??1,pan:x.pan||0,muted:!!x.muted,solo:!!x.solo})),
             ...videoItems.map(x=>({name:x.name,type:'video',duration:x.duration||0}))
         ];
     }
@@ -252,11 +253,20 @@ function renderTranscriptWords(words){
     if(!words.length){host.textContent='No word timing data returned.';return;}
     words.filter(w=>w.type==='word'||!w.type).forEach((word,index)=>{
         const row=document.createElement('div');row.className='track-row';
-        const seek=document.createElement('button');seek.type='button';seek.className='textbtn';seek.textContent=word.text;
+        const seek=document.createElement('button');seek.type='button';seek.className='textbtn transcript-word-seek';seek.textContent=word.text;
+        seek.dataset.start=String(Number(word.start)||0);seek.dataset.end=String(Number(word.end)||0);
         seek.title='Word '+(index+1)+' at '+Number(word.start).toFixed(3)+' seconds';
-        seek.onclick=()=>{const audio=audioItems.find(x=>x.player&&x.player.readyState>0)||audioItems[0];if(audio){if(!audio.player)audio.player=new Audio(audio.url);audio.player.currentTime=Number(word.start)||0;audio.player.play().catch(()=>{});}};
+        seek.onclick=()=>seekProjectTime(Number(word.start)||0);
         const time=document.createElement('small');time.textContent=Number(word.start).toFixed(3)+'s – '+Number(word.end).toFixed(3)+'s';
         row.append(seek,time);host.append(row);
+    });
+    updateActiveTranscriptWord(projectPlayback.offset);
+}
+function updateActiveTranscriptWord(time){
+    document.querySelectorAll('.transcript-word-seek').forEach(button=>{
+        const active=time>=Number(button.dataset.start)&&time<=Number(button.dataset.end);
+        button.classList.toggle('active-word',active);
+        if(active)button.setAttribute('aria-current','true');else button.removeAttribute('aria-current');
     });
 }
 async function refreshTranscriptionConsent(){
@@ -419,45 +429,114 @@ $('audioFiles').onchange=async e=>{
     e.target.value='';
 };
 
-function renderTracks(){
-    const el=$('audioTracks');
-    el.innerHTML='';
-    el.className=audioItems.length?'tracks':'tracks empty';
-    renderVisualizerAudioOptions();
-
-    if(!audioItems.length){
-        el.textContent='Import audio or record a vocal take to begin.';
-        return;
+function ensureProjectAudioNodes(item){
+    if(!item.player){
+        item.player=new Audio(item.url);item.player.preload='auto';
     }
-
-    audioItems.forEach((x,i)=>{
-        const row=document.createElement('div');
-        row.className='track';
-
-        const n=document.createElement('span');
-        n.className='track-name';
-        n.textContent=x.name;
-
-        const player=document.createElement('audio');
-        player.controls=true;
-        player.src=x.url;
-        player.preload='metadata';
-
-        const meta=document.createElement('small');
-        meta.textContent=fmt(x.duration);
-
-        const remove=document.createElement('button');
-        remove.textContent='Remove';
-        remove.onclick=()=>{
-            audioItems.splice(i,1);
-            renderTracks();
-            persist();
-        };
-
-        row.append(n,player,meta,remove);
-        el.append(row);
+    if(!projectAudioContext)projectAudioContext=new (window.AudioContext||window.webkitAudioContext)();
+    if(!item.sourceNode){
+        item.sourceNode=projectAudioContext.createMediaElementSource(item.player);
+        item.gainNode=projectAudioContext.createGain();
+        item.panNode=projectAudioContext.createStereoPanner();
+        item.sourceNode.connect(item.gainNode);item.gainNode.connect(item.panNode);item.panNode.connect(projectAudioContext.destination);
+    }
+    applyProjectTrackMix(item);
+}
+function applyProjectTrackMix(item){
+    if(!item.gainNode)return;
+    const hasSolo=audioItems.some(track=>track.solo);
+    item.gainNode.gain.value=(item.muted||(hasSolo&&!item.solo))?0:Number(item.gain??1);
+    item.panNode.pan.value=Math.max(-1,Math.min(1,Number(item.pan)||0));
+}
+function projectDuration(){return Math.max(0,...audioItems.map(x=>(Number(x.startOffset)||0)+(Number(x.duration)||0)));}
+function updateProjectClock(){
+    if(!projectPlayback.playing||!projectAudioContext)return;
+    const time=Math.max(0,projectAudioContext.currentTime-projectPlayback.startedAt);
+    projectPlayback.offset=time;
+    const scrubber=$('timelineScrubber');if(scrubber)scrubber.value=String(Math.min(time,projectDuration()));
+    const output=$('timelineTime');if(output)output.textContent=fmt(time)+' / '+fmt(projectDuration());
+    updateActiveTranscriptWord(time);
+    if(time>=projectDuration()){stopProjectPlayback();return;}
+    projectPlayback.frame=requestAnimationFrame(updateProjectClock);
+}
+async function startProjectPlayback(offset=0){
+    if(!audioItems.length)return;
+    stopProjectPlayback();
+    for(const item of audioItems)ensureProjectAudioNodes(item);
+    await projectAudioContext.resume();
+    projectPlayback.offset=Math.max(0,Number(offset)||0);
+    projectPlayback.startedAt=projectAudioContext.currentTime-projectPlayback.offset;
+    projectPlayback.playing=true;
+    for(const item of audioItems){
+        const start=Number(item.startOffset)||0;
+        if(projectPlayback.offset>=start&&projectPlayback.offset<start+(item.duration||0)){
+            item.player.currentTime=Math.max(0,projectPlayback.offset-start);
+            item.player.play().catch(()=>{});
+        }else item.player.pause();
+    }
+    setStatus('audioStatus','Playing synchronized project mix');
+    updateProjectClock();
+}
+function stopProjectPlayback(){
+    projectPlayback.playing=false;
+    if(projectPlayback.frame)cancelAnimationFrame(projectPlayback.frame);
+    projectPlayback.frame=0;
+    audioItems.forEach(item=>{if(item.player)item.player.pause();});
+}
+function seekProjectTime(time){
+    const next=Math.max(0,Math.min(Number(time)||0,projectDuration()));
+    const wasPlaying=projectPlayback.playing;
+    projectPlayback.offset=next;
+    const scrubber=$('timelineScrubber');if(scrubber)scrubber.value=String(next);
+    const output=$('timelineTime');if(output)output.textContent=fmt(next)+' / '+fmt(projectDuration());
+    audioItems.forEach(item=>{
+        ensureProjectAudioNodes(item);
+        item.player.currentTime=Math.max(0,next-(Number(item.startOffset)||0));
+        if(next<(Number(item.startOffset)||0)||(next>=(Number(item.startOffset)||0)+(item.duration||0)))item.player.pause();
     });
-
+    updateActiveTranscriptWord(next);
+    if(wasPlaying)startProjectPlayback(next);
+}
+function renderTracks(){
+    const el=$('audioTracks');el.replaceChildren();el.className=audioItems.length?'tracks':'tracks empty';
+    renderVisualizerAudioOptions();
+    if(!audioItems.length){el.textContent='Import audio or record a vocal take to begin.';return;}
+    const total=projectDuration();
+    const panel=document.createElement('div');panel.className='timeline-panel';
+    const heading=document.createElement('div');heading.className='timeline-heading';
+    const title=document.createElement('b');title.textContent='Project timeline';
+    const time=document.createElement('output');time.id='timelineTime';time.textContent=fmt(projectPlayback.offset)+' / '+fmt(total);
+    heading.append(title,time);
+    const scrubber=document.createElement('input');scrubber.id='timelineScrubber';scrubber.className='timeline-scrubber';scrubber.type='range';scrubber.min='0';scrubber.max=String(Math.max(.01,total));scrubber.step='.01';scrubber.value=String(Math.min(projectPlayback.offset,total));scrubber.setAttribute('aria-label','Project timeline position');
+    scrubber.oninput=()=>seekProjectTime(Number(scrubber.value));
+    const ruler=document.createElement('div');ruler.className='timeline-ruler';const left=document.createElement('span');left.textContent='00:00';const right=document.createElement('span');right.textContent=fmt(total);ruler.append(left,right);
+    panel.append(heading,scrubber,ruler);
+    el.append(panel);
+    audioItems.forEach((x,i)=>{
+        x.startOffset=Number(x.startOffset)||0;x.gain=Number(x.gain??1);x.pan=Number(x.pan)||0;x.muted=!!x.muted;x.solo=!!x.solo;
+        const row=document.createElement('div');row.className='track audio-timeline-track';
+        const name=document.createElement('span');name.className='track-name';name.textContent=x.name;
+        const offset=document.createElement('label');offset.className='track-offset';offset.textContent='Start';
+        const offsetInput=document.createElement('input');offsetInput.type='number';offsetInput.min='0';offsetInput.step='.1';offsetInput.value=String(x.startOffset);offsetInput.setAttribute('aria-label','Start offset for '+x.name);
+        offsetInput.onchange=()=>{x.startOffset=Math.max(0,Number(offsetInput.value)||0);renderTracks();persist();};
+        offset.append(offsetInput);
+        const meta=document.createElement('small');meta.textContent=fmt(x.duration);
+        const lane=document.createElement('div');lane.className='audio-clip-lane clip-bar';lane.style.width=Math.max(18,Math.min(100,(x.duration/Math.max(.01,total))*100))+'%';lane.textContent=x.name;
+        const mix=document.createElement('div');mix.className='track-mix-controls';
+        const gainLabel=document.createElement('label');gainLabel.textContent='Gain';
+        const gain=document.createElement('input');gain.type='range';gain.min='0';gain.max='1.5';gain.step='.01';gain.value=String(x.gain);gain.setAttribute('aria-label','Gain for '+x.name);
+        gain.oninput=()=>{x.gain=Number(gain.value);ensureProjectAudioNodes(x);applyProjectTrackMix(x);persist();};
+        const gainOut=document.createElement('output');gainOut.textContent=Math.round(x.gain*100)+'%';gain.oninput=(()=>{const handler=()=>{x.gain=Number(gain.value);gainOut.textContent=Math.round(x.gain*100)+'%';ensureProjectAudioNodes(x);applyProjectTrackMix(x);persist();};return handler;})();
+        const panLabel=document.createElement('label');panLabel.textContent='Pan';
+        const pan=document.createElement('input');pan.type='range';pan.min='-1';pan.max='1';pan.step='.01';pan.value=String(x.pan);pan.setAttribute('aria-label','Pan for '+x.name);
+        const panOut=document.createElement('output');panOut.textContent=x.pan.toFixed(2);
+        pan.oninput=()=>{x.pan=Number(pan.value);panOut.textContent=x.pan.toFixed(2);ensureProjectAudioNodes(x);applyProjectTrackMix(x);persist();};
+        gainLabel.append(gain,gainOut);panLabel.append(pan,panOut);mix.append(gainLabel,panLabel);
+        const mute=document.createElement('button');mute.type='button';mute.textContent=x.muted?'Unmute':'Mute';mute.setAttribute('aria-pressed',String(x.muted));mute.onclick=()=>{x.muted=!x.muted;applyProjectTrackMix(x);renderTracks();persist();};
+        const solo=document.createElement('button');solo.type='button';solo.textContent=x.solo?'Unsolo':'Solo';solo.setAttribute('aria-pressed',String(x.solo));solo.onclick=()=>{x.solo=!x.solo;audioItems.forEach(applyProjectTrackMix);renderTracks();persist();};
+        const remove=document.createElement('button');remove.type='button';remove.textContent='Remove';remove.onclick=()=>{if(x.player){x.player.pause();x.player.src='';}audioItems.splice(i,1);renderTracks();persist();};
+        row.append(name,offset,meta,lane,mix,mute,solo,remove);el.append(row);
+    });
     persist();
 }
 
@@ -600,24 +679,8 @@ function stopAudioVisualizer(){
 $('startAudioVisualizer').onclick=startAudioVisualizer;
 $('stopAudioVisualizer').onclick=stopAudioVisualizer;
 
-$('playAll').onclick=()=>{
-    if(!audioItems.length)return;
-    const x=audioItems[0];
-
-    if(activeAudio){
-        activeAudio.pause();
-        activeAudio=null;
-    }
-
-    activeAudio=new Audio(x.url);
-    activeAudio.play();
-    setStatus('audioStatus',`Playing ${x.name} (one track preview)`);
-};
-
-$('stopAudio').onclick=()=>{
-    if(activeAudio)activeAudio.pause();
-    setStatus('audioStatus','Stopped');
-};
+$('playAll').onclick=()=>startProjectPlayback(projectPlayback.offset||0).catch(error=>setStatus('audioStatus','Playback failed: '+error.message));
+$('stopAudio').onclick=()=>{stopProjectPlayback();setStatus('audioStatus','Stopped');};
 
 $('exportWav').onclick=async()=>{
     const x=audioItems[0];
