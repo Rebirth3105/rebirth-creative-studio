@@ -52,7 +52,7 @@ The existing browser-only workflows can run without PostgreSQL, Redis, or provid
 The feature branch requires PostgreSQL, Redis, a private S3-compatible bucket, and provider credentials before cloud generation can be enabled. Set server-side values from `assets/studio-app/.env.example`; do not place secrets in browser JavaScript or commit credentials.
 
 - Set `DATABASE_URL`, then review and apply the Alembic migration against staging before production.
-- Set `AUTH_SECRET_KEY`, `APP_BASE_URL`, and `REGISTRATION_INVITE_CODE` for invite-only account creation.
+- Set `AUTH_SECRET_KEY`, `APP_BASE_URL`, `REGISTRATION_INVITE_CODE`, and exact `ALLOWED_ORIGINS` values if cross-origin access is required. Never use wildcard origins with credentialed requests.
 - Set `REDIS_URL` and deploy a separate Render Background Worker:
   `rq worker --url "$REDIS_URL" rebirth-provider-jobs`.
 - Configure private S3 endpoint, region, bucket, and least-privilege credentials.
