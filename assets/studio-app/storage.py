@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import hashlib
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -119,6 +120,31 @@ class S3MediaStorage:
             Conditions=conditions, ExpiresIn=min(max(expires_seconds, 60), 900),
         )
         return {"key": key, "upload": post, "expires_in": min(max(expires_seconds, 60), 900)}
+
+
+    def put_bytes(
+        self, owner_id: str, project_id: str | None, kind: str,
+        content_type: str, content: bytes,
+    ) -> dict[str, Any]:
+        size_bytes = len(content)
+        extension = validate_upload(kind, content_type, size_bytes)
+        key = make_object_key(owner_id, project_id, kind, extension)
+        digest = hashlib.sha256(content).hexdigest()
+        self.client.put_object(
+            Bucket=self.config.bucket,
+            Key=key,
+            Body=content,
+            ContentType=content_type,
+            ServerSideEncryption="AES256",
+            Metadata={"sha256": digest},
+        )
+        return {
+            "storage_key": key,
+            "kind": kind,
+            "mime_type": content_type,
+            "size_bytes": size_bytes,
+            "sha256": digest,
+        }
 
     def create_download_url(self, key: str, expires_seconds: int = 300) -> str:
         self._validate_key(key)
