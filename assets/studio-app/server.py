@@ -1,5 +1,7 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
+from starlette.background import BackgroundTask
+import os
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pathlib import Path
@@ -232,16 +234,27 @@ async def render_video(files: list[UploadFile] = File(...)):
                     f"Unsupported video type: {suffix}"
                 )
 
-            data = await upload.read()
-
-            if len(data) > 250 * 1024 * 1024:
-                raise HTTPException(
-                    413,
-                    "Each clip must be 250 MB or smaller."
-                )
-
             path = Path(tmp) / f"clip_{i:02d}{suffix}"
-            path.write_bytes(data)
+            size = 0
+
+            try:
+                with path.open("wb") as destination:
+                    while True:
+                        chunk = await upload.read(1024 * 1024)
+                        if not chunk:
+                            break
+
+                        size += len(chunk)
+                        if size > 250 * 1024 * 1024:
+                            raise HTTPException(
+                                413,
+                                "Each clip must be 250 MB or smaller."
+                            )
+
+                        destination.write(chunk)
+            finally:
+                await upload.close()
+
             paths.append(path)
 
         output = Path(tmp) / "rebirth-export.mp4"
@@ -333,12 +346,18 @@ async def render_video(files: list[UploadFile] = File(...)):
         persistent = ROOT / "exports"
         persistent.mkdir(exist_ok=True)
 
-        final = persistent / "rebirth-video-export.mp4"
-
+        fd, final_name = tempfile.mkstemp(
+            prefix="rebirth-video-",
+            suffix=".mp4",
+            dir=persistent
+        )
+        os.close(fd)
+        final = Path(final_name)
         shutil.copy2(output, final)
 
     return FileResponse(
         final,
         media_type="video/mp4",
-        filename="rebirth-video-export.mp4"
+        filename="rebirth-video-export.mp4",
+        background=BackgroundTask(final.unlink, missing_ok=True)
     )
