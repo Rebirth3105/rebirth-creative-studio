@@ -1,7 +1,7 @@
 import unittest
 
 from transcription import _validate_words
-from server import app
+from transcription import router
 
 
 class TranscriptionContractTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class TranscriptionContractTests(unittest.TestCase):
             _validate_words([{"text": "bad", "start": 0.5, "end": 0.4}])
 
     def test_transcription_routes_are_registered(self):
-        paths = {route.path for route in app.routes}
+        paths = {route.path for route in router.routes}
         self.assertIn("/api/transcriptions", paths)
         self.assertIn("/api/transcriptions/{transcript_id}/align", paths)
 
