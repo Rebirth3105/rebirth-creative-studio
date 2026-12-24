@@ -89,6 +89,8 @@ async def _run_adapter(job_id: uuid.UUID, adapter: Any, capability: Capability,
     initial_changes: dict[str, Any] = {"provider_job_id": provider_job_id, "state": state.value}
     if submitted.progress is not None and 0 <= submitted.progress <= 100:
         initial_changes["progress"] = Decimal(str(submitted.progress))
+    if submitted.result:
+        initial_changes["result_json"] = dict(submitted.result)
     _update_job(factory, job_id, **initial_changes)
 
     if state == AdapterJobState.COMPLETED:
@@ -110,7 +112,7 @@ async def _run_adapter(job_id: uuid.UUID, adapter: Any, capability: Capability,
 
         await asyncio.sleep(delay + random.uniform(0, min(2.0, delay * 0.2)))
         elapsed += delay
-        current = await adapter.get_job(provider_job_id)
+        current = await adapter.get_job(provider_job_id, payload)
 
         changes: dict[str, Any] = {
             "provider_job_id": provider_job_id,
@@ -167,6 +169,7 @@ def process_provider_job(job_id: str) -> str:
         payload = dict(row.request_json or {})
         payload["_owner_id"] = str(row.owner_id)
         payload["_project_id"] = str(row.project_id) if row.project_id else None
+        payload["_estimated_cost"] = str(row.estimated_cost)
 
     registry = build_provider_registry()
     adapter = registry.get_adapter(provider_id)
