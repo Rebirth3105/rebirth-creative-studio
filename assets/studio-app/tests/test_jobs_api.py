@@ -45,6 +45,8 @@ class ProviderJobApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         with _memory_lock:
             _memory_hits.clear()
+        with _memory_lock:
+            _memory_hits.clear()
         self.engine = create_engine(
             "sqlite://",
             connect_args={"check_same_thread": False},
@@ -152,6 +154,32 @@ class ProviderJobApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(cancelled.status_code, 200)
         self.assertEqual(cancelled.json()["state"], "CANCELLED")
+
+
+    async def test_user_budget_and_active_job_quota_are_enforced(self):
+        body = {
+            **self._payload(),
+            "confirm_cost": True,
+            "confirmed_cost_usd": "0.3600",
+            "idempotency_key": "budget-test-001",
+        }
+        os.environ["AI_USER_DAILY_BUDGET_USD"] = "0.10"
+        over_budget = await self.client.post(
+            "/api/jobs", headers={"X-CSRF-Token": self.csrf}, json=body
+        )
+        self.assertEqual(over_budget.status_code, 429)
+
+        os.environ["AI_USER_DAILY_BUDGET_USD"] = "10.00"
+        os.environ["MAX_ACTIVE_PROVIDER_JOBS_PER_USER"] = "1"
+        first = await self.client.post(
+            "/api/jobs", headers={"X-CSRF-Token": self.csrf}, json=body
+        )
+        self.assertEqual(first.status_code, 200, first.text)
+        body["idempotency_key"] = "budget-test-002"
+        second = await self.client.post(
+            "/api/jobs", headers={"X-CSRF-Token": self.csrf}, json=body
+        )
+        self.assertEqual(second.status_code, 429)
 
     async def test_cost_confirmation_is_mandatory_and_must_match_server_estimate(self):
         body = {
