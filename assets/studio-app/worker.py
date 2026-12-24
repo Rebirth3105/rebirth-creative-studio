@@ -170,6 +170,12 @@ async def _submit_with_consent_lock(
             raise ExternalMediaConsentError(str(exc.detail)) from exc
         try:
             submitted = await adapter.submit(capability, payload)
+            job.provider_job_id = submitted.provider_job_id
+            job.state = submitted.state.value
+            if submitted.progress is not None and 0 <= submitted.progress <= 100:
+                job.progress = Decimal(str(submitted.progress))
+            if submitted.result:
+                job.result_json = dict(submitted.result)
             session.commit()
             return submitted
         except Exception:
