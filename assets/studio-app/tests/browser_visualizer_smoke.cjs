@@ -1,0 +1,108 @@
+const assert = require('node:assert/strict');
+const { spawn, execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+function makeWav(seconds = 4, sampleRate = 44100) {
+  const samples = Math.floor(seconds * sampleRate);
+  const data = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i++) {
+    const envelope = Math.min(1, i / 3000, (samples - i) / 3000);
+    const value = Math.round(Math.sin(2 * Math.PI * 440 * i / sampleRate) * 10000 * envelope);
+    data.writeInt16LE(value, i * 2);
+  }
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0); header.writeUInt32LE(36 + data.length, 4);
+  header.write('WAVE', 8); header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22); header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28); header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34); header.write('data', 36);
+  header.writeUInt32LE(data.length, 40);
+  return Buffer.concat([header, data]);
+}
+
+(async () => {
+  const appDir = path.resolve(__dirname, '..');
+  const server = spawn('python', ['-m', 'http.server', '8765', '--bind', '127.0.0.1'], {
+    cwd: appDir, stdio: 'ignore'
+  });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rebirth-visualizer-'));
+  const output = path.join(tmp, 'visualizer.webm');
+  let browser;
+  try {
+    await new Promise((resolve, reject) => {
+      const started = Date.now();
+      const timer = setInterval(() => {
+        if (Date.now() - started > 10000) { clearInterval(timer); reject(new Error('Static test server did not start')); }
+        else {
+          require('node:http').get('http://127.0.0.1:8765/', response => {
+            response.resume(); clearInterval(timer); resolve();
+          }).on('error', () => {});
+        }
+      }, 150);
+    });
+
+    browser = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
+    const context = await browser.newContext({ acceptDownloads: true });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await page.route('**/api/capabilities', route => route.fulfill({ json: { capabilities: [] } }));
+    await page.route('**/api/auth/me', route => route.fulfill({ status: 401, json: { detail: 'Not signed in' } }));
+    await page.route('**/api/**', route => route.fulfill({ status: 401, json: { detail: 'Cloud services are not configured in this local browser test' } }));
+
+    await page.goto('http://127.0.0.1:8765/', { waitUntil: 'networkidle' });
+    await page.locator('#audioFiles').setInputFiles({
+      name: 'visualizer-test-tone.wav', mimeType: 'audio/wav', buffer: makeWav()
+    });
+    await page.locator('#audioTracks .track').waitFor();
+    await page.locator('[data-go="video"]').first().click();
+    await page.locator('#visualizerAudio').evaluate(audio => new Promise((resolve, reject) => {
+      if (Number.isFinite(audio.duration) && audio.duration > 3) return resolve();
+      audio.addEventListener('loadedmetadata', resolve, { once: true });
+      audio.addEventListener('error', () => reject(new Error('Generated WAV could not be decoded by the browser')), { once: true });
+    }));
+    const sourceDuration = await page.locator('#visualizerAudio').evaluate(audio => audio.duration);
+    assert(sourceDuration > 3.5 && sourceDuration < 4.5, `Unexpected source duration: ${sourceDuration}`);
+
+    await page.locator('#startAudioVisualizer').click();
+    await page.getByText('Recording real-time audio-reactive video locally…').waitFor({ timeout: 10000 });
+    await page.waitForTimeout(1800);
+    await page.locator('#stopAudioVisualizer').click();
+    await page.getByText(/Visualizer video recorded as WebM/).waitFor({ timeout: 10000 });
+
+    const downloadPromise = page.waitForEvent('download');
+    await page.locator('#downloadAudioVisualizer').click();
+    const download = await downloadPromise;
+    await download.saveAs(output);
+    assert(fs.statSync(output).size > 5000, 'Recorded WebM is unexpectedly small');
+
+    const probe = JSON.parse(execFileSync('ffprobe', [
+      '-v', 'error', '-show_entries', 'stream=codec_type,codec_name',
+      '-show_entries', 'format=duration', '-of', 'json', output
+    ], { encoding: 'utf8' }));
+    const types = new Set((probe.streams || []).map(stream => stream.codec_type));
+    assert(types.has('video'), 'WebM is missing its video stream');
+    assert(types.has('audio'), 'WebM is missing its audio stream');
+    const duration = Number(probe.format.duration);
+    assert(duration >= 1.0 && duration <= 3.5, `Unexpected recorded duration: ${duration}`);
+
+    const timelineText = await page.locator('#videoTracks').innerText();
+    assert(timelineText.includes('visualizer'), 'Recorded clip was not added to the Video Editor timeline');
+    assert.deepEqual(pageErrors, [], `Browser runtime errors: ${pageErrors.join('; ')}`);
+
+    console.log(JSON.stringify({
+      result: 'PASS', sourceDurationSeconds: sourceDuration,
+      recordedDurationSeconds: duration, fileBytes: fs.statSync(output).size,
+      streams: probe.streams.map(stream => stream.codec_type + ':' + stream.codec_name),
+      timeline: 'clip added', browserRuntimeErrors: pageErrors.length
+    }, null, 2));
+  } finally {
+    if (browser) await browser.close();
+    server.kill('SIGTERM');
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+})().catch(error => { console.error(error); process.exit(1); });
