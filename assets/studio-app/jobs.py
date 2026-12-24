@@ -148,9 +148,53 @@ def _ensure_media_storage(capability: Capability) -> None:
         raise HTTPException(503, "Private media storage is not configured or reachable; no provider job was submitted.")
 
 
+
+def _storage_reservation(capability: Capability, payload: dict[str, Any]) -> int:
+    if capability in {Capability.INSTRUMENTAL, Capability.FULL_SONG}:
+        if capability == Capability.INSTRUMENTAL:
+            duration_ms = int(payload.get("music_length_ms", 0))
+        else:
+            plan = payload.get("composition_plan") or {}
+            duration_ms = sum(int(chunk.get("duration_ms", 0)) for chunk in plan.get("chunks", []))
+        if duration_ms <= 0:
+            raise HTTPException(422, "A valid output duration is required for storage reservation.")
+        return min(500 * 1024 * 1024, 2 * 1024 * 1024 + duration_ms * 64)
+    if capability == Capability.TEXT_TO_VIDEO:
+        duration = int(payload.get("duration", 0))
+        resolution = str(payload.get("resolution", "720p")).lower()
+        bytes_per_second = {"480p": 1_000_000, "720p": 2_000_000, "1080p": 3_000_000, "2k": 5_000_000}.get(resolution)
+        if duration <= 0 or bytes_per_second is None:
+            raise HTTPException(422, "A supported video duration and resolution are required for storage reservation.")
+        return min(500 * 1024 * 1024, 2 * 1024 * 1024 + duration * bytes_per_second)
+    return 0
+
+
+def _check_storage_quota(owner_id: uuid.UUID, reservation: int, db: Session) -> None:
+    if reservation <= 0:
+        return
+    try:
+        quota = int(os.getenv("MAX_USER_STORAGE_BYTES", "0"))
+    except Exception:
+        quota = 0
+    if quota <= 0:
+        raise HTTPException(503, "MAX_USER_STORAGE_BYTES must be configured before media generation is enabled.")
+    used = db.query(func.coalesce(func.sum(Asset.size_bytes), 0)).filter(
+        Asset.owner_id == owner_id,
+        Asset.status.in_(["READY", "PENDING_UPLOAD"]),
+    ).scalar() or 0
+    active_jobs = db.query(ProviderJobRecord).filter(
+        ProviderJobRecord.owner_id == owner_id,
+        ProviderJobRecord.state.in_(["QUEUED", "VALIDATING", "RUNNING", "POST_PROCESSING"]),
+    ).all()
+    reserved = sum(int((item.result_json or {}).get("storage_reservation_bytes", 0)) for item in active_jobs)
+    if int(used) + reserved + reservation > quota:
+        raise HTTPException(413, "This generation exceeds the configured user media storage quota.")
+
+
 def _safe_result(row: ProviderJobRecord) -> dict[str, Any]:
     result = dict(row.result_json or {})
     result.pop("storage_key", None)
+    result.pop("storage_reservation_bytes", None)
     return {
         "id": str(row.id),
         "project_id": str(row.project_id) if row.project_id else None,
@@ -198,6 +242,8 @@ async def create_job(body: JobCreateRequest, request: Request,
     if confirmed != amount:
         raise HTTPException(409, "The confirmed estimate differs from the current server estimate. Request a new estimate.")
     _ensure_media_storage(capability)
+    storage_reservation = _storage_reservation(capability, body.payload)
+    _check_storage_quota(user.id, storage_reservation, db)
     if body.idempotency_key:
         existing = db.query(ProviderJobRecord).filter(
             ProviderJobRecord.owner_id == user.id,
@@ -224,7 +270,7 @@ async def create_job(body: JobCreateRequest, request: Request,
         request_json=body.payload,
         estimated_cost=amount,
         cost_approved_at=datetime.now(timezone.utc),
-        result_json={"cost_estimate": details},
+        result_json={"cost_estimate": details, "storage_reservation_bytes": storage_reservation},
     )
     db.add(job)
     db.commit()
