@@ -31,7 +31,7 @@ Speech synthesis, singing vocals, instrumental generation, full-song generation,
 |---|---|---|
 | Human microphone recording | WORKING (browser) | MediaRecorder capture; tab-local until downloaded |
 | Local template lyrics | WORKING (limited) | English-only deterministic template |
-| AI lyrics provider | PARTIAL | OpenAI Responses adapter implemented with structured output validation; no credentials or authenticated generation route |
+| AI lyrics provider | PARTIAL | OpenAI Responses adapter and authenticated cost-confirmed job API implemented; requires API key, model pricing config, database, Redis, and real acceptance test |
 | Instrumental generation | PARTIAL | ElevenLabs Music v2.5 adapter implemented; requires paid API key, cost approval, private S3 and real-output acceptance test |
 | Melodic singing vocals | PARTIAL | ElevenLabs full-song adapter requests lyric-led sung composition; no isolated vocal track; no genuine output verified |
 | Full-song generation | PARTIAL | ElevenLabs Music v2.5 composition-plan adapter implemented; API credentials and cost-approved execution unavailable |
@@ -40,7 +40,7 @@ Speech synthesis, singing vocals, instrumental generation, full-song generation,
 | MP3 export / mastering | NOT IMPLEMENTED | No encoder/mastering chain |
 | Video import and preview | PARTIAL | Browser-local clips and simple ordering |
 | FFmpeg MP4 concatenation | PARTIAL | Synchronous request; requires server FFmpeg |
-| Text-to-video | PARTIAL | Runway PixVerse V7 asynchronous adapter implemented; requires API credits, cost approval, private S3 and real output test |
+| Text-to-video | PARTIAL | Runway PixVerse V7 adapter, cost estimate, authenticated job submission/status/cancel API implemented; requires API credits, database, Redis, private S3 and real output test |
 | Image-to-video | NOT IMPLEMENTED | No image-to-video adapter or authorized image input flow |
 | Audio-to-video / lip sync | NOT IMPLEMENTED | No provider, consent workflow, or synchronization pipeline |
 | Durable queue/worker | PARTIAL | Redis/RQ worker supports provider health checks, durable task IDs, cancellation polling and terminal states; no Redis provisioned |
