@@ -32,6 +32,23 @@ class StorageTests(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertNotIn("..", first)
 
+
+    def test_put_bytes_uses_private_encryption_and_content_hash(self):
+        class FakeClient:
+            def put_object(self, **kwargs):
+                self.kwargs = kwargs
+
+        from storage import S3MediaStorage
+        client = FakeClient()
+        config = S3Config(bucket="private-media", region="us-east-1")
+        storage = S3MediaStorage(config=config, client=client)
+        owner = str(uuid.uuid4())
+        result = storage.put_bytes(owner, None, "mix", "audio/mpeg", b"audio-data")
+        self.assertEqual(client.kwargs["ServerSideEncryption"], "AES256")
+        self.assertEqual(client.kwargs["ContentType"], "audio/mpeg")
+        self.assertEqual(client.kwargs["Metadata"]["sha256"], result["sha256"])
+        self.assertTrue(result["storage_key"].startswith(f"users/{owner}/"))
+
     def test_invalid_owner_and_kind_are_rejected(self):
         with self.assertRaises(ValueError):
             make_object_key("../owner", None, "source_audio", "mp3")
