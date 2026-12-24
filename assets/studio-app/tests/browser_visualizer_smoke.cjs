@@ -67,8 +67,8 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     await page.locator('[data-view="audio"]').click();
     await page.evaluate(() => {
       activeTranscript = { words: [
-        { text: 'timeline', start: 0.35, end: 0.9 },
-        { text: 'sync', start: 1.0, end: 1.5 }
+        { text: 'timeline', start: 0.35, end: 1.4 },
+        { text: 'sync', start: 1.5, end: 2.0 }
       ] };
       renderTranscriptWords(activeTranscript.words);
     });
