@@ -411,6 +411,7 @@ function renderTracks(){
             updateTimelineUI();
             persist();
         };
+        const bar=document.createElement('div');bar.className='audio-clip-bar';bar.title='Audio clip position and duration';
         const meta=document.createElement('small');
         meta.textContent=fmt(x.duration);
         const remove=document.createElement('button');
@@ -422,10 +423,11 @@ function renderTracks(){
             renderTracks();
             persist();
         };
-        row.append(n,offsetLabel,offset,meta,remove);
+        row.append(n,offsetLabel,offset,bar,meta,remove);
         el.append(row);
     });
     updateTimelineUI();
+    renderTimelineMarkers(activeTranscript?.words||[]);
     persist();
 }
 
