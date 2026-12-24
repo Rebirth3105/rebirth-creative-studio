@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from auth_routes import _rate_limit, get_auth_db, get_current_user, require_csrf
 from models import Asset, Project, ProviderJob as ProviderJobRecord, User
-from assets import CONSENT_PURPOSE, TRANSCRIPTION_PURPOSE, require_external_media_consent
+from assets import CONSENT_PURPOSE, require_external_media_consent
 from pricing import estimate_job_cost
 from provider_adapters import build_provider_registry
 from providers import Capability
@@ -82,7 +82,7 @@ async def _estimate(body: JobEstimateRequest, user: User, db: Session):
         requested_capability = Capability(body.capability)
     except ValueError:
         raise HTTPException(422, "Unsupported provider capability.")
-    if requested_capability in {Capability.AUDIO_TO_VIDEO, Capability.TRANSCRIPTION}:
+    if requested_capability == Capability.AUDIO_TO_VIDEO:
         source_asset_id = body.payload.get("source_asset_id")
         if not isinstance(source_asset_id, str):
             raise HTTPException(422, "Audio-to-video requires a persisted source_asset_id.")
@@ -95,18 +95,11 @@ async def _estimate(body: JobEstimateRequest, user: User, db: Session):
         ).first()
         if source_asset is None or source_asset.project_id != project.id:
             raise HTTPException(404, "Audio source asset not found in this project.")
-        if requested_capability == Capability.TRANSCRIPTION and (
-            source_asset.status != "READY"
-            or source_asset.kind not in {"source_audio", "recording", "mix", "vocal", "instrumental", "stem"}
-            or source_asset.mime_type not in {"audio/mpeg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/webm"}
-        ):
-            raise HTTPException(422, "Transcription requires a verified, supported audio asset in this project.")
         # This check runs on the server for both estimates and submissions. A
         # browser checkbox or a consent for another provider/asset/purpose is
         # never sufficient authorization.
-        purpose = TRANSCRIPTION_PURPOSE if requested_capability == Capability.TRANSCRIPTION else CONSENT_PURPOSE
         require_external_media_consent(
-            db, user, source_asset, body.provider, purpose,
+            db, user, source_asset, body.provider, CONSENT_PURPOSE,
         )
     capability, adapter = _prepare(body.provider, body.capability, body.payload)
     try:
@@ -183,7 +176,7 @@ def _check_budget(owner_id: uuid.UUID, amount: Decimal, db: Session) -> None:
 
 
 def _ensure_media_storage(capability: Capability) -> None:
-    if capability not in {Capability.INSTRUMENTAL, Capability.FULL_SONG, Capability.TEXT_TO_VIDEO, Capability.SPEECH, Capability.TRANSCRIPTION}:
+    if capability not in {Capability.INSTRUMENTAL, Capability.FULL_SONG, Capability.TEXT_TO_VIDEO, Capability.SPEECH}:
         return
     raw_quota = os.getenv("MAX_USER_STORAGE_BYTES", "").strip()
     if not raw_quota:
@@ -208,11 +201,6 @@ def _storage_reservation(capability: Capability, payload: dict[str, Any]) -> int
         if duration_ms <= 0:
             raise HTTPException(422, "A valid output duration is required for storage reservation.")
         return min(500 * 1024 * 1024, 2 * 1024 * 1024 + duration_ms * 64)
-    if capability == Capability.TRANSCRIPTION:
-        duration = payload.get("duration_seconds")
-        if not isinstance(duration, (int, float)) or not 0.1 <= float(duration) <= 54000:
-            raise HTTPException(422, "A source duration estimate between 0.1 seconds and 15 hours is required.")
-        return min(20 * 1024 * 1024, 1024 * 1024 + int(float(duration) * 2048))
     if capability == Capability.SPEECH:
         text = str(payload.get("text") or "")
         if not text:
