@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from auth_routes import _rate_limit, get_auth_db, get_current_user, require_csrf
 from models import Asset, Project, ProviderJob as ProviderJobRecord, User
-from assets import CONSENT_PURPOSE, require_external_media_consent
+from assets import CONSENT_PURPOSE, TRANSCRIPTION_PURPOSE, require_external_media_consent
 from pricing import estimate_job_cost
 from provider_adapters import build_provider_registry
 from providers import Capability
@@ -104,8 +104,9 @@ async def _estimate(body: JobEstimateRequest, user: User, db: Session):
         # This check runs on the server for both estimates and submissions. A
         # browser checkbox or a consent for another provider/asset/purpose is
         # never sufficient authorization.
+        purpose = TRANSCRIPTION_PURPOSE if requested_capability == Capability.TRANSCRIPTION else CONSENT_PURPOSE
         require_external_media_consent(
-            db, user, source_asset, body.provider, CONSENT_PURPOSE,
+            db, user, source_asset, body.provider, purpose,
         )
     capability, adapter = _prepare(body.provider, body.capability, body.payload)
     try:
