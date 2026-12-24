@@ -5,6 +5,7 @@ import os
 
 from providers import ProviderRegistry
 from adapters.elevenlabs_music import ElevenLabsMusicAdapter
+from adapters.openai_lyrics import OpenAIResponsesLyricsAdapter
 from adapters.runway_video import RunwayTextToVideoAdapter
 
 
@@ -18,4 +19,6 @@ def build_provider_registry() -> ProviderRegistry:
         registry.register(ElevenLabsMusicAdapter())
     if os.getenv("AI_VIDEO_API_KEY", "").strip() or os.getenv("RUNWAYML_API_SECRET", "").strip():
         registry.register(RunwayTextToVideoAdapter())
+    if os.getenv("AI_LYRICS_API_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip():
+        registry.register(OpenAIResponsesLyricsAdapter())
     return registry
