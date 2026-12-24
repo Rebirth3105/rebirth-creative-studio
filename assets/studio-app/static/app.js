@@ -1182,7 +1182,8 @@ async function uploadImportedAudioToCloud(){
                     project_id:project.cloudId,
                     kind:'source_audio',
                     content_type:mime,
-                    size_bytes:file.size
+                    size_bytes:file.size,
+                    rights_confirmed:true
                 })
             });
             const form=new FormData();
