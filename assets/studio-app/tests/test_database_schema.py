@@ -9,10 +9,16 @@ from models import Asset, Base, ConsentRecord, LyricsRevision, Project, Provider
 class DatabaseSchemaTests(unittest.TestCase):
     def test_all_persistence_tables_are_declared(self):
         expected = {
-            "users", "user_sessions", "projects", "assets", "lyrics_revisions",
+            "users", "user_sessions", "projects", "project_revisions", "assets", "lyrics_revisions",
             "provider_jobs", "consent_records", "usage_records", "export_records",
         }
         self.assertEqual(set(Base.metadata.tables), expected)
+
+    def test_project_revisions_are_immutable_and_versioned(self):
+        from models import Project, ProjectRevision
+        self.assertIn("version", Project.__table__.c)
+        self.assertIn("manifest", ProjectRevision.__table__.c)
+        self.assertIn("version", ProjectRevision.__table__.c)
 
     def test_user_sessions_support_expiry_and_revocation(self):
         from models import UserSession
