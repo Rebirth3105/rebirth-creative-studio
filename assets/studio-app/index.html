@@ -20,6 +20,9 @@
 <button id="downloadAudioVisualizer" disabled>↓ Download WebM</button>
 </div>
 <p id="audioVisualizerStatus" class="muted" aria-live="polite">Import an audio track, choose it above, then start the local visualizer.</p>
+<label><input id="visualizerCloudRights" type="checkbox"> I confirm I have rights to store this rendered visualizer in my private project storage.</label>
+<button id="saveVisualizerCloud" disabled>Save visualizer video to private cloud storage</button>
+<p id="visualizerCloudStatus" class="muted" aria-live="polite">Record a visualizer first, then optionally save the WebM file to your private cloud project.</p>
 </div>
 <div class="panel" id="externalMediaConsentPanel">
 <h3>External AI media-processing consent</h3>
@@ -37,6 +40,7 @@
 <label><input id="consentRightsConfirmed" type="checkbox"> I confirm that I own this audio or have permission to submit it to this provider.</label>
 <label><input id="consentExternalAuthorized" type="checkbox"> I explicitly authorize this named provider to receive this selected audio for audio-to-video processing only.</label>
 <button id="grantExternalMediaConsent" class="primary" disabled>Grant provider-specific consent</button>
+<button id="revokeExternalMediaConsent" hidden>Revoke consent</button>
 </div>
 <p id="consentStatus" class="muted" aria-live="polite">No external processing is authorized. The local visualizer does not require this consent.</p>
 </div>
