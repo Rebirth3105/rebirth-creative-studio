@@ -141,7 +141,7 @@ class OpenAIResponsesLyricsAdapter:
                     "schema": LYRICS_SCHEMA,
                 }
             },
-            "max_output_tokens": 5000,
+            "max_output_tokens": int(os.getenv("OPENAI_LYRICS_MAX_OUTPUT_TOKENS", "5000")),
             "store": False,
         }
         async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=10.0)) as client:
