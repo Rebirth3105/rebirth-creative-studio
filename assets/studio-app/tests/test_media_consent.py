@@ -309,6 +309,53 @@ class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
                 require_external_media_consent(db, owner, audio, "runway", IMAGE_CONSENT_PURPOSE)
             self.assertEqual(wrong_media.exception.status_code, 404)
 
+    async def test_worker_submits_image_proxy_only_after_exact_consent(self):
+        with self.factory() as db:
+            image = Asset(
+                owner_id=self.user.id, project_id=self.project_id,
+                kind="source_image", storage_key=f"users/{self.user.id}/image.jpg",
+                mime_type="image/jpeg", size_bytes=2048,
+                sha256="e" * 64, status="READY",
+            )
+            db.add(image); db.flush()
+            policy = _consent_disclosure("runway", IMAGE_CONSENT_PURPOSE)
+            consent = ConsentRecord(
+                owner_id=self.user.id, asset_id=image.id, provider="runway",
+                purpose=IMAGE_CONSENT_PURPOSE,
+                consent_text_version=policy["consent_text_version"],
+                consent_text_sha256=policy["consent_text_sha256"],
+                rights_confirmed=True,
+            )
+            db.add(consent)
+            job = ProviderJobRecord(
+                owner_id=self.user.id, project_id=self.project_id,
+                provider="runway", capability="image_to_video", state="RUNNING",
+                idempotency_key="worker-image-consent-check",
+                request_json={"source_asset_id": str(image.id)},
+                estimated_cost=Decimal("0.25"),
+                cost_approved_at=datetime.now(timezone.utc),
+            )
+            db.add(job); db.commit()
+            job_id = job.id
+        class StubAdapter:
+            def __init__(self): self.payload = None
+            async def submit(self, capability, payload):
+                self.payload = dict(payload)
+                return SimpleNamespace(provider_job_id="image-task", state=JobState.QUEUED, progress=0, result=None)
+        adapter = StubAdapter()
+        with patch.dict(os.environ, {"APP_BASE_URL": "https://studio.example"}):
+            submitted = await _submit_with_consent_lock(
+                job_id, adapter, Capability.IMAGE_TO_VIDEO,
+                {"source_asset_id": str(image.id), "promptText": "slow camera move", "duration": 5, "ratio": "1280:720"},
+                self.factory,
+            )
+        self.assertEqual(submitted.provider_job_id, "image-task")
+        self.assertTrue(adapter.payload["_source_image_url"].startswith(
+            "https://studio.example/api/assets/provider-media/"
+        ))
+        self.assertIn("consent_id=", adapter.payload["_source_image_url"])
+        self.assertNotIn("storage_key", adapter.payload)
+
     async def test_provider_image_url_supports_signed_head_and_get(self):
         image_bytes = b"\xff\xd8\xff" + b"image-data"
         with self.factory() as db:
