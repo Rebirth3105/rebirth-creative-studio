@@ -67,6 +67,42 @@ def build_runway_request(payload: Mapping[str, Any]) -> dict[str, Any]:
     return request
 
 
+def build_runway_image_request(payload: Mapping[str, Any]) -> dict[str, Any]:
+    prompt = str(payload.get("promptText") or payload.get("prompt") or "").strip()
+    image_url = str(payload.get("_source_image_url") or "").strip()
+    if not image_url.startswith("https://") or len(image_url) > 8192:
+        raise ValueError("A private, short-lived HTTPS source-image URL is required.")
+    if not prompt or len(prompt.encode("utf-16-le")) // 2 > 1000:
+        raise ValueError("Image-to-video prompt must contain 1–1000 UTF-16 code units.")
+    duration = payload.get("duration", 5)
+    ratio = str(payload.get("ratio") or "1280:720")
+    allowed_ratios = {"1280:720", "720:1280", "1104:832", "960:960", "832:1104", "1584:672"}
+    if not isinstance(duration, int) or isinstance(duration, bool) or not 2 <= duration <= 10:
+        raise ValueError("Gen-4 Turbo image-to-video duration must be between 2 and 10 seconds.")
+    if ratio not in allowed_ratios:
+        raise ValueError("Unsupported Gen-4 Turbo image-to-video output ratio.")
+    request = {
+        "model": "gen4_turbo",
+        "promptImage": image_url,
+        "promptText": prompt,
+        "ratio": ratio,
+        "duration": duration,
+    }
+    seed = payload.get("seed")
+    if seed is not None:
+        if not isinstance(seed, int) or isinstance(seed, bool) or not 0 <= seed <= 4294967295:
+            raise ValueError("seed must be an integer from 0 to 4294967295.")
+        request["seed"] = seed
+    return request
+
+
+def estimate_runway_image_cost(duration: int) -> tuple[int, Decimal]:
+    if not isinstance(duration, int) or isinstance(duration, bool) or not 2 <= duration <= 10:
+        raise ValueError("Gen-4 Turbo image-to-video duration must be between 2 and 10 seconds.")
+    credits = duration * 5
+    return credits, Decimal(credits) / Decimal("100")
+
+
 def _allowed_output_host(url: str) -> bool:
     parsed = urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
@@ -79,11 +115,12 @@ def _allowed_output_host(url: str) -> bool:
 
 class RunwayTextToVideoAdapter:
     provider_id = "runway"
-    capabilities = frozenset({Capability.TEXT_TO_VIDEO})
+    capabilities = frozenset({Capability.TEXT_TO_VIDEO, Capability.IMAGE_TO_VIDEO})
 
     @staticmethod
     def _api_key() -> str:
         return (os.getenv("AI_VIDEO_API_KEY", "").strip()
+                or os.getenv("AI_IMAGE_TO_VIDEO_API_KEY", "").strip()
                 or os.getenv("RUNWAYML_API_SECRET", "").strip())
 
     @staticmethod
@@ -108,17 +145,23 @@ class RunwayTextToVideoAdapter:
             return ProviderHealth(False, "Runway API health check could not connect.")
 
     async def submit(self, capability: Capability, payload: Mapping[str, Any]) -> ProviderJob:
-        if capability != Capability.TEXT_TO_VIDEO:
-            raise ValueError("Runway adapter supports text-to-video only.")
+        if capability not in {Capability.TEXT_TO_VIDEO, Capability.IMAGE_TO_VIDEO}:
+            raise ValueError("Runway adapter does not support the requested video capability.")
         owner_id = str(payload.get("_owner_id") or "")
         project_id = payload.get("_project_id")
         if not owner_id:
             raise ValueError("Authenticated owner context is required for media persistence.")
 
-        request_body = build_runway_request(payload)
-        credits, required_cost = estimate_runway_cost(
-            request_body["duration"], request_body["resolution"]
-        )
+        if capability == Capability.IMAGE_TO_VIDEO:
+            request_body = build_runway_image_request(payload)
+            credits, required_cost = estimate_runway_image_cost(request_body["duration"])
+            endpoint = "image_to_video"
+        else:
+            request_body = build_runway_request(payload)
+            credits, required_cost = estimate_runway_cost(
+                request_body["duration"], request_body["resolution"]
+            )
+            endpoint = "text_to_video"
         approved_cost = Decimal(str(payload.get("_estimated_cost") or "0"))
         if approved_cost < required_cost:
             raise ValueError(
@@ -129,7 +172,7 @@ class RunwayTextToVideoAdapter:
         storage.assert_ready()
         async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
             response = await client.post(
-                f"{API_BASE}/text_to_video", headers=self._headers(), json=request_body
+                f"{API_BASE}/{endpoint}", headers=self._headers(), json=request_body
             )
         if response.status_code != 200:
             raise RuntimeError(f"Runway text-to-video API returned HTTP {response.status_code}.")
@@ -212,11 +255,12 @@ class RunwayTextToVideoAdapter:
                 owner_id, str(project_id) if project_id else None,
                 "generated_video", content_type, media_file, size_bytes, digest.hexdigest(),
             )
+        is_image = bool((context or {}).get("source_asset_id"))
         stored.update({
             "provider": self.provider_id,
             "provider_task_id": provider_job_id,
-            "model": "pixverse_v7",
-            "capability": Capability.TEXT_TO_VIDEO.value,
+            "model": "gen4_turbo" if is_image else "pixverse_v7",
+            "capability": Capability.IMAGE_TO_VIDEO.value if is_image else Capability.TEXT_TO_VIDEO.value,
         })
         return ProviderJob(provider_job_id, JobState.COMPLETED, 100, stored)
 
