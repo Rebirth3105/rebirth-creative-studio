@@ -44,6 +44,33 @@ class ProviderRegistryTests(unittest.TestCase):
         self.assertNotIn("do-not-expose-this", repr(status))
         self.assertFalse(status["available"])
 
+
+    def test_runway_secret_is_recognized_without_exposure(self):
+        class Adapter:
+            provider_id = "runway"
+            capabilities = frozenset({Capability.TEXT_TO_VIDEO})
+
+            async def health_check(self):
+                return None
+
+            async def submit(self, capability, payload):
+                return None
+
+            async def get_job(self, provider_job_id, context=None):
+                return None
+
+            async def cancel(self, provider_job_id):
+                return False
+
+        registry = ProviderRegistry(environ={
+            "AI_VIDEO_PROVIDER": "runway",
+            "RUNWAYML_API_SECRET": "never-expose-runway-secret",
+        })
+        registry.register(Adapter())
+        status = next(item for item in registry.status() if item["capability"] == "text_to_video")
+        self.assertEqual(status["state"], "configured_unverified")
+        self.assertNotIn("never-expose-runway-secret", repr(status))
+
     def test_credentials_do_not_claim_provider_is_installed(self):
         registry = ProviderRegistry(environ={
             "AI_SINGING_PROVIDER": "vendor-x",
