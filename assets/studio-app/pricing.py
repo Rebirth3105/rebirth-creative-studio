@@ -69,6 +69,20 @@ def estimate_job_cost(provider_id: str, capability: Capability,
             "pricing_basis": "Configured per-token model rates plus estimate margin",
         }
 
+    if provider_id == "elevenlabs" and capability == Capability.SPEECH:
+        text = str(payload.get("text") or "").strip()
+        if not text or len(text) > 5000:
+            raise ValueError("Speech text must contain 1–5000 characters.")
+        rate = _decimal_env("ELEVENLABS_TTS_COST_PER_1000_CHARS_USD")
+        base = Decimal(len(text)) / Decimal("1000") * rate
+        estimate = (base * margin).quantize(Decimal("0.0001"), rounding=ROUND_CEILING)
+        return estimate, {
+            "model": str(payload.get("model_id") or "eleven_multilingual_v2"),
+            "voice_id": str(payload.get("voice_id") or ""),
+            "characters": len(text),
+            "pricing_basis": "Operator-configured effective plan cost per 1,000 characters plus estimate margin",
+        }
+
     if provider_id == "elevenlabs" and capability in {Capability.INSTRUMENTAL, Capability.FULL_SONG}:
         request = build_music_request(capability, payload)
         if capability == Capability.INSTRUMENTAL:
