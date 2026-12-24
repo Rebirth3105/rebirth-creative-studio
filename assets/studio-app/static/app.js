@@ -775,6 +775,274 @@ $('accountRegister').onclick=async()=>{
         $('accountPassword').value='';
         $('accountInvite').value='';
         await refreshAccount();
+
+let activeTextVideoJobId=null;
+
+async function generateTextVideo(){
+    const button=$('generateTextVideo');
+    const status=$('textVideoStatus');
+    button.disabled=true;
+    $('generatedVideoDownload').hidden=true;
+    try{
+        if(!String($('textVideoPrompt').value||'').trim())throw Error('Enter a scene prompt first.');
+        const saved=await saveCloudProject();
+        if(!saved||!project.cloudId)throw Error('Sign in and save this project to the cloud before video generation.');
+        const request={
+            project_id:project.cloudId,
+            provider:'runway',
+            capability:'text_to_video',
+            payload:{
+                promptText:$('textVideoPrompt').value.trim(),
+                duration:Number($('textVideoDuration').value),
+                resolution:$('textVideoResolution').value,
+                ratio:$('textVideoRatio').value
+            }
+        };
+        status.textContent='Checking Runway availability and calculating the current credit estimate…';
+        const estimate=await studioApi('/api/jobs/estimate',{method:'POST',body:JSON.stringify(request)});
+        const approved=confirm(
+            'Generate real Runway video?\nEstimated cost:     }catch(error){
+        $('accountStatus').textContent='Registration failed: '+error.message;
+    }
+};
+
+$('accountLogin').onclick=async()=>{
+    try{
+        await studioApi('/api/auth/login',{
+            method:'POST',
+            body:JSON.stringify({
+                email:$('accountEmail').value,
+                password:$('accountPassword').value
+            })
+        });
+        $('accountPassword').value='';
+        await refreshAccount();
+    }catch(error){
+        $('accountStatus').textContent='Sign in failed: '+error.message;
+    }
+};
+
+$('accountLogout').onclick=async()=>{
+    try{
+        await studioApi('/api/auth/logout',{method:'POST'});
+        $('accountStatus').textContent='Signed out.';
+        $('cloudProjects').textContent='Sign in to view private cloud projects.';
+    }catch(error){
+        $('accountStatus').textContent='Sign out failed: '+error.message;
+    }
+};
+
+$('saveCloudProject').onclick=saveCloudProject;
+
+let activeAILyricsJobId=null;
+
+async function generateAILyrics(){
+    const button=$('generateAILyrics');
+    const status=$('aiLyricsStatus');
+    button.disabled=true;
+    try{
+        if(!project.cloudId){
+            const saved=await saveCloudProject();
+            if(!saved||!project.cloudId)throw Error('Sign in and save this project to the cloud before AI generation.');
+        }else{
+            const saved=await saveCloudProject();
+            if(!saved)throw Error('Could not save the current project before generation.');
+        }
+        const request={
+            project_id:project.cloudId,
+            provider:'openai',
+            capability:'lyrics',
+            payload:{
+                idea:$('lyricTheme').value,
+                genre:$('lyricGenre').value,
+                language:$('lyricLanguage').value,
+                mood:'uplifting',
+                vocal_direction:'melodic sung lead vocal, expressive phrasing, clear intelligible lyrics',
+                tempo_bpm:100,
+                key:'artist choice'
+            }
+        };
+        status.textContent='Checking OpenAI provider health and calculating the current estimate…';
+        const estimate=await studioApi('/api/jobs/estimate',{method:'POST',body:JSON.stringify(request)});
+        const approved=confirm(
+            'Generate real AI lyrics using '+estimate.provider+'?\nEstimated cost: 
+$('restoreLocalBackup').onclick=()=>{
+    const backup=localStorage.getItem('rebirthStudioPreviousLocalProject');
+    if(!backup){
+        alert('No previous local manifest backup is available.');
+        return;
+    }
+    if(!confirm('Restore the previous local project manifest? The current workspace manifest will be replaced.'))return;
+    try{
+        project=JSON.parse(backup);
+        project.cloudManifestOnly=true;
+        delete project.cloudId;
+        delete project.cloudVersion;
+        $('lyricsText').value=project.lyrics||'';
+        $('songTitle').value=project.songTitle||'';
+        audioItems=[];
+        videoItems=[];
+        takes=[];
+        renderTracks();
+        renderVideoTracks();
+        localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
+        setStatus('saveState','Previous local manifest restored; media files remain separate');
+        renderProjectInfo();
+    }catch(error){
+        alert('The saved local backup could not be restored: '+error.message);
+    }
+};
+
+
+refreshAccount();
++estimate.estimated_cost_usd+' USD\nModel: '+(estimate.details.model||'configured model')+'\nThis estimate includes the configured safety margin.'
+        );
+        if(!approved){
+            status.textContent='Generation cancelled before submission. No provider job was created.';
+            return;
+        }
+        const idempotencyKey=(crypto&&crypto.randomUUID)?crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(16).slice(2);
+        status.textContent='Submitting the confirmed AI lyrics job…';
+        const job=await studioApi('/api/jobs',{
+            method:'POST',
+            body:JSON.stringify({
+                ...request,
+                confirm_cost:true,
+                confirmed_cost_usd:estimate.estimated_cost_usd,
+                idempotency_key:idempotencyKey
+            })
+        });
+        activeAILyricsJobId=job.id;
+        $('cancelAILyrics').disabled=false;
+        status.textContent='AI lyrics job '+job.id+' is '+job.state+'. Waiting for provider-reported updates…';
+        for(let attempt=0;attempt<1440;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,5000));
+            const current=await studioApi('/api/jobs/'+encodeURIComponent(job.id));
+            status.textContent='AI lyrics job state: '+current.state+'.';
+            if(current.state==='COMPLETED'){
+                const result=current.result||{};
+                if(!result.lyrics)throw Error('Provider job completed without a validated lyrics result.');
+                $('lyricsText').value=result.lyrics;
+                $('songTitle').value=result.title||$('songTitle').value;
+                persist();
+                await saveCloudProject();
+                status.textContent='Real AI lyrics generated and saved as a project revision.';
+                setStatus('saveState','AI lyrics saved to cloud project');
+                return;
+            }
+            if(current.state==='FAILED'||current.state==='CANCELLED'){
+                throw Error(current.error_message||('Provider job ended with state '+current.state+'.'));
+            }
+        }
+        throw Error('Status polling reached the two-hour limit. The durable job remains available in cloud job history.');
+    }catch(error){
+        status.textContent='AI lyrics unavailable: '+error.message;
+    }finally{
+        activeAILyricsJobId=null;
+        $('cancelAILyrics').disabled=true;
+        button.disabled=false;
+    }
+}
+
+$('generateAILyrics').onclick=generateAILyrics;
+$('cancelAILyrics').onclick=async()=>{
+    if(!activeAILyricsJobId)return;
+    try{
+        const result=await studioApi('/api/jobs/'+encodeURIComponent(activeAILyricsJobId)+'/cancel',{method:'POST'});
+        $('aiLyricsStatus').textContent='Cancellation state: '+result.state+'.';
+    }catch(error){
+        $('aiLyricsStatus').textContent='Cancellation not confirmed: '+error.message;
+    }
+};
+
+
+$('restoreLocalBackup').onclick=()=>{
+    const backup=localStorage.getItem('rebirthStudioPreviousLocalProject');
+    if(!backup){
+        alert('No previous local manifest backup is available.');
+        return;
+    }
+    if(!confirm('Restore the previous local project manifest? The current workspace manifest will be replaced.'))return;
+    try{
+        project=JSON.parse(backup);
+        project.cloudManifestOnly=true;
+        delete project.cloudId;
+        delete project.cloudVersion;
+        $('lyricsText').value=project.lyrics||'';
+        $('songTitle').value=project.songTitle||'';
+        audioItems=[];
+        videoItems=[];
+        takes=[];
+        renderTracks();
+        renderVideoTracks();
+        localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
+        setStatus('saveState','Previous local manifest restored; media files remain separate');
+        renderProjectInfo();
+    }catch(error){
+        alert('The saved local backup could not be restored: '+error.message);
+    }
+};
+
+
+refreshAccount();
++estimate.estimated_cost_usd+' USD ('+(estimate.details.credits||'')+' credits)\nDuration: '+estimate.details.duration_seconds+' seconds\nResolution: '+estimate.details.resolution+'\nContinue?'
+        );
+        if(!approved){
+            status.textContent='Generation cancelled before submission. No provider job was created.';
+            return;
+        }
+        const key=(crypto&&crypto.randomUUID)?crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(16).slice(2);
+        const job=await studioApi('/api/jobs',{
+            method:'POST',
+            body:JSON.stringify({...request,confirm_cost:true,confirmed_cost_usd:estimate.estimated_cost_usd,idempotency_key:key})
+        });
+        activeTextVideoJobId=job.id;
+        $('cancelTextVideo').disabled=false;
+        status.textContent='Runway job '+job.id+' is '+job.state+'. Waiting for provider-reported task status…';
+        for(let attempt=0;attempt<1440;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,5000));
+            const current=await studioApi('/api/jobs/'+encodeURIComponent(job.id));
+            status.textContent='Runway video job state: '+current.state+'.';
+            if(current.state==='COMPLETED'){
+                if(!current.result_asset_id)throw Error('Video completed without a persisted asset record.');
+                const download=await studioApi('/api/assets/'+encodeURIComponent(current.result_asset_id)+'/download');
+                $('generatedVideoPreview').src=download.url;
+                $('generatedVideoPreview').load();
+                $('generatedVideoDownload').href=download.url;
+                $('generatedVideoDownload').hidden=false;
+                $('generatedVideoDownload').textContent='Download generated MP4 (link expires in five minutes)';
+                project.generatedAssets=project.generatedAssets||[];
+                project.generatedAssets.push({id:current.result_asset_id,kind:'generated_video',provider:'runway',capability:'text_to_video'});
+                persist();
+                await saveCloudProject();
+                status.textContent='Runway returned a video asset. Preview and short-lived download link are ready.';
+                return;
+            }
+            if(current.state==='FAILED'||current.state==='CANCELLED'){
+                throw Error(current.error_message||('Provider job ended with state '+current.state+'.'));
+            }
+        }
+        throw Error('Status polling reached the two-hour limit. The durable job remains available in cloud job history.');
+    }catch(error){
+        status.textContent='Text-to-video unavailable: '+error.message;
+    }finally{
+        activeTextVideoJobId=null;
+        $('cancelTextVideo').disabled=true;
+        button.disabled=false;
+    }
+}
+
+$('generateTextVideo').onclick=generateTextVideo;
+$('cancelTextVideo').onclick=async()=>{
+    if(!activeTextVideoJobId)return;
+    try{
+        const result=await studioApi('/api/jobs/'+encodeURIComponent(activeTextVideoJobId)+'/cancel',{method:'POST'});
+        $('textVideoStatus').textContent='Cancellation state: '+result.state+'.';
+    }catch(error){
+        $('textVideoStatus').textContent='Cancellation not confirmed: '+error.message;
+    }
+};
+
     }catch(error){
         $('accountStatus').textContent='Registration failed: '+error.message;
     }
