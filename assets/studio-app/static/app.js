@@ -1144,6 +1144,7 @@ async function openCloudProject(id){
         $('songTitle').value=project.songTitle||'';
         renderTracks();
         renderVideoTracks();
+        renderImageSourceOptions();
         localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
         setStatus('saveState','Cloud manifest loaded; original media remains local');
         renderProjectInfo();
