@@ -31,16 +31,16 @@ class TranscriptionContractTests(unittest.TestCase):
 
 
     def test_validates_wav_signature(self):
-        wav = b"RIFF" + (b"\\x00" * 4) + b"WAVE" + (b"\\x00" * 64)
+        wav = b"RIFF" + (bytes(4)) + b"WAVE" + (bytes(64))
         self.assertTrue(_valid_audio_signature("audio/wav", wav))
-        self.assertFalse(_valid_audio_signature("audio/wav", b"not-a-wav" + (b"\\x00" * 80)))
+        self.assertFalse(_valid_audio_signature("audio/wav", b"not-a-wav" + (bytes(80))))
 
     def test_validates_mp3_signature(self):
-        self.assertTrue(_valid_audio_signature("audio/mpeg", b"ID3" + (b"\\x00" * 32)))
-        self.assertFalse(_valid_audio_signature("audio/mpeg", b"RIFF" + (b"\\x00" * 32)))
+        self.assertTrue(_valid_audio_signature("audio/mpeg", b"ID3" + (bytes(32))))
+        self.assertFalse(_valid_audio_signature("audio/mpeg", b"RIFF" + (bytes(32))))
 
     def test_rejects_unknown_audio_mime_type(self):
-        self.assertFalse(_valid_audio_signature("audio/ogg", b"OggS" + (b"\\x00" * 32)))
+        self.assertFalse(_valid_audio_signature("audio/ogg", b"OggS" + (bytes(32))))
 
     def test_rejects_malformed_word_entries(self):
         with self.assertRaises(ValueError):
