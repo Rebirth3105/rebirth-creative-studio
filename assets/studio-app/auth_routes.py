@@ -43,6 +43,14 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+
+def get_auth_db():
+    try:
+        yield from get_session()
+    except RuntimeError:
+        raise HTTPException(503, "Authentication database is not configured or unavailable.")
+
+
 def _secure_cookie() -> bool:
     return os.getenv("APP_BASE_URL", "").strip().lower().startswith("https://")
 
@@ -114,7 +122,7 @@ def _new_session(user: User, db: Session, response: Response) -> None:
     _set_cookies(response, token)
 
 
-def get_current_user(request: Request, db: Session = Depends(get_session)) -> User:
+def get_current_user(request: Request, db: Session = Depends(get_auth_db)) -> User:
     token = request.cookies.get(SESSION_COOKIE, "")
     if not token:
         raise HTTPException(401, "Authentication required.")
