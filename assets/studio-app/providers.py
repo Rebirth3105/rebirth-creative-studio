@@ -97,6 +97,9 @@ class ProviderRegistry:
             raise ValueError(f"Provider adapter already registered: {adapter.provider_id}")
         self._adapters[adapter.provider_id] = adapter
 
+    def get_adapter(self, provider_id: str) -> ProviderAdapter | None:
+        return self._adapters.get(provider_id)
+
     def status(self) -> list[dict[str, str | bool | list[str]]]:
         """Return safe metadata only; never include credentials or raw env values."""
         output: list[dict[str, str | bool | list[str]]] = []
