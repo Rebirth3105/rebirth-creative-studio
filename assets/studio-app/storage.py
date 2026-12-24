@@ -71,6 +71,10 @@ def validate_upload(kind: str, content_type: str, size_bytes: int) -> str:
         raise ValueError("Unsupported media content type.")
     if not isinstance(size_bytes, int) or size_bytes <= 0 or size_bytes > MAX_MEDIA_BYTES:
         raise ValueError("Media size must be between 1 byte and 500 MiB.")
+    if kind == "source_image" and (
+        content_type not in {"image/jpeg", "image/png"} or size_bytes > 16 * 1024 * 1024
+    ):
+        raise ValueError("Source images must be JPEG or PNG files no larger than 16 MiB.")
     return EXTENSIONS[content_type]
 
 
