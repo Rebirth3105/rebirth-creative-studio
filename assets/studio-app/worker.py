@@ -29,7 +29,9 @@ def _get_worker_engine():
 
 def _update_job(factory: Any, job_id: uuid.UUID, **changes: Any) -> bool:
     with factory() as session:
-        row = session.get(ProviderJobRecord, job_id)
+        row = session.query(ProviderJobRecord).filter(
+            ProviderJobRecord.id == job_id
+        ).with_for_update().first()
         if row is None or row.state in {"CANCELLED", "COMPLETED"}:
             return False
         for key, value in changes.items():
@@ -156,6 +158,16 @@ async def _run_adapter(job_id: uuid.UUID, adapter: Any, capability: Capability,
         await asyncio.sleep(delay + random.uniform(0, min(2.0, delay * 0.2)))
         elapsed += delay
         current = await adapter.get_job(provider_job_id, payload)
+        if _is_cancelled(factory, job_id):
+            result = dict(current.result or {})
+            storage_key = result.get("storage_key")
+            if storage_key:
+                try:
+                    S3MediaStorage().delete(storage_key)
+                except Exception:
+                    pass
+            await adapter.cancel(provider_job_id)
+            return "CANCELLED"
 
         changes: dict[str, Any] = {
             "provider_job_id": provider_job_id,
