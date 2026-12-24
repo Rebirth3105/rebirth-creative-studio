@@ -1364,7 +1364,10 @@ let currentExternalConsentPolicy=null,activeExternalConsentId=null;
 function renderConsentAssetOptions(){
     const select=$('consentAudioAsset');if(!select)return;
     const previous=select.value;select.replaceChildren();
-    const assets=(project.sourceAssets||[]).filter(item=>item.id&&['source_audio','recording','mix','vocal','instrumental','stem'].includes(item.kind));
+    const assets=[
+        ...(project.sourceAssets||[]).filter(item=>item.id&&['source_audio','recording','mix','vocal','instrumental','stem'].includes(item.kind)),
+        ...(project.generatedAssets||[]).filter(item=>item.id&&['generated_audio','instrumental','mix'].includes(item.kind))
+    ];
     if(!assets.length){const option=document.createElement('option');option.value='';option.textContent='Upload audio to private cloud storage first';select.append(option);return;}
     assets.forEach(item=>{const option=document.createElement('option');option.value=item.id;option.textContent=item.fileName||item.name||('Audio asset '+item.id.slice(0,8));select.append(option);});
     select.value=assets.some(item=>item.id===previous)?previous:assets[0].id;
