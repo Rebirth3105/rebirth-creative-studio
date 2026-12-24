@@ -404,7 +404,7 @@ async function startAudioVisualizer(){
         visualizerRecorder.ondataavailable=event=>{if(event.data&&event.data.size)visualizerChunks.push(event.data);};
         visualizerRecorder.onerror=event=>{status.textContent='Visualizer recording error: '+(event.error?.message||'unknown media recorder error');};
         visualizerRecorder.onstart=()=>{
-            status.textContent='Recording video with live audio track ('+mime+'). Start audio playback…';
+            status.textContent='Recording real-time audio-reactive video locally… Audio track live ('+mime+').';
         };
         visualizerRecorder.onstop=()=>{
             const blob=new Blob(visualizerChunks,{type:'video/webm'});
