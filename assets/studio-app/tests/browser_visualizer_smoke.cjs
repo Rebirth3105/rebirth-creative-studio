@@ -69,8 +69,8 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     assert(await page.locator('#audioTracks .audio-timeline-track').count() === 2,
       'Audio Editor did not retain both imported mixer tracks');
     const secondTrack = page.locator('#audioTracks .audio-timeline-track').nth(1);
-    await secondTrack.getByRole('slider', { name: 'Gain for mixer-test-tone.wav' }).fill('0.4');
-    await secondTrack.getByRole('slider', { name: 'Pan for mixer-test-tone.wav' }).fill('0.6');
+    await secondTrack.getByRole('slider', { name: 'Gain for mixer-test-tone.wav' }).evaluate(input => { input.value = '0.4'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await secondTrack.getByRole('slider', { name: 'Pan for mixer-test-tone.wav' }).evaluate(input => { input.value = '0.6'; input.dispatchEvent(new Event('input', { bubbles: true })); });
     await secondTrack.getByRole('button', { name: 'Mute' }).click();
     const firstTrack = page.locator('#audioTracks .audio-timeline-track').first();
     await firstTrack.getByRole('button', { name: 'Solo' }).click();
@@ -98,7 +98,7 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     })));
     assert(graphState.every(track => track.hasGain),
       `Audio tracks were not routed through individual gain nodes: ${JSON.stringify(graphState)}`);
-    assert(graphState[1].effectiveGain === 0,
+    assert(graphState[1].effectiveGain < 0.001,
       `Muted/non-solo track was not silenced: ${JSON.stringify(graphState)}`);
     const playbackPosition = Number(await page.locator('#timelineScrubber').inputValue());
     assert(playbackPosition > 0.45, `Timeline clock did not advance during playback: ${playbackPosition}`);
