@@ -61,7 +61,7 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     ]);
     // Audio Editor is hidden while the dashboard is active; wait for the
     // imported track to exist in the DOM, then navigate to the visible video view.
-    await page.locator('#audioTracks .track').waitFor({ state: 'attached' });
+    await page.locator('#audioTracks .track').first().waitFor({ state: 'attached' });
 
     // Verify the Audio Editor uses one project clock for its tracks and
     // synchronizes word-level transcript seeking/highlighting with playback.
