@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pathlib import Path
 from provider_adapters import build_provider_registry
+from auth_routes import router as auth_router
 import tempfile
 import subprocess
 import shutil
