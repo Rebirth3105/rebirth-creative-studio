@@ -20,6 +20,8 @@ The draft feature branch adds production-oriented foundations while preserving t
 - Authenticated provider-job estimate/submit/status/cancel APIs with server-side price calculation, explicit cost confirmation, rolling budgets, active-job limits, and idempotency.
 - Redis/RQ worker foundation, private S3-compatible storage, owner-protected generated-asset metadata and short-lived signed downloads.
 - Provider research, environment placeholders, architecture documentation, and automated tests.
+- Provider-specific, per-asset external-processing consent records with server-side enforcement for future audio-to-video jobs, auditable disclosure versions/hashes, rights confirmation, and revocation.
+- A conventional browser-local audio-reactive visualizer that records actual audio playback plus canvas frames to WebM, adds the clip to the Video Editor, and can save it to private object storage. This is explicitly non-AI and does not upload audio to an AI provider.
 
 These are implementation foundations, not production proof. No real provider generation, paid API request, database migration, Render deployment, or persistent media acceptance test has been run.
 
@@ -29,12 +31,12 @@ These are implementation foundations, not production proof. No real provider gen
 - ElevenLabs Music supports instrumental and complete lyric-led song output through the adapter. The returned result is a mixed song, not isolated vocal stems. Singing quality and lyric intelligibility have not been verified with a real provider response.
 - Runway PixVerse V7 supports the implemented asynchronous text-to-video adapter. No real generated video has been tested in this environment.
 - Speech synthesis is not used as a substitute for melodic singing.
-- No isolated singing-vocal adapter, native multitrack stems, source separation, speech synthesis, image-to-video, audio-to-video, transcription/alignment, full DSP mixing/mastering, or verified MP3 export is implemented.
-- Cloud project manifests persist lyrics and metadata. The feature branch now supports authenticated direct-to-private-S3 upload intents, verified completion, auditable rights confirmation, per-user storage quota, and signed downloads when a bucket is configured. External-provider consent and asset deletion are not yet implemented.
+- No isolated singing-vocal adapter, native multitrack stems, source separation, speech synthesis, image-to-video, real AI audio-to-video generation, transcription/alignment, full DSP mixing/mastering, or verified MP3 export is implemented. The local audio-reactive visualizer is not an AI generation substitute.
+- Cloud project manifests persist lyrics and metadata. The feature branch supports authenticated direct-to-private-S3 upload intents, verified completion, per-user storage quota, and signed downloads when a bucket is configured. Private-storage rights confirmation and external-provider consent are separate records. Provider consent is bound to one audio asset, provider, purpose and disclosure version, can be revoked, and is checked server-side before an audio-to-video job estimate/submission. No audio-to-video provider adapter is available yet, so consent alone does not enable generation.
 - Lyrics Studio and Video Editor now include cost-confirmed controls for real AI lyrics, instrumental/full-song generation, and Runway text-to-video jobs. They remain unavailable until provider credentials, pricing, database, Redis, and private S3 are configured.
 - The existing FFmpeg render remains synchronous and is not yet a durable background render job.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md), [provider research and licensing notes](docs/PROVIDER-RESEARCH.md), [authentication and API configuration](docs/AUTHENTICATION.md), and [server-side environment placeholders](assets/studio-app/.env.example).
+See [ARCHITECTURE.md](ARCHITECTURE.md), [provider research and licensing notes](docs/PROVIDER-RESEARCH.md), [authentication and API configuration](docs/AUTHENTICATION.md), [external media consent and local visualizer](docs/EXTERNAL-MEDIA-CONSENT.md), and [server-side environment placeholders](assets/studio-app/.env.example).
 
 ## Run locally
 
