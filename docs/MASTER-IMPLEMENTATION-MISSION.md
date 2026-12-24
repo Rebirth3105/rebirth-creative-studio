@@ -147,7 +147,7 @@ The existing dedicated transcription subsystem is retained as the single source 
   - `AI_COST_ESTIMATE_MARGIN`
 - Added a two-step UI confirmation flow. The first request returns the server-calculated duration and estimate without storing the source or contacting ElevenLabs. A second request is required after explicit approval.
 - Forced alignment re-reads the private source asset, probes its duration server-side, and requires a separate cost approval before queueing.
-- Preserved owner/project scoping, provider consent records, consent locking before transfer, idempotency, durable job status, and failure recovery.
+- Preserved owner/project scoping, provider consent records, consent locking before transfer, idempotency, durable job status, and failure recovery. Added an in-editor control to revoke the exact source asset's future transcription/alignment consent; the worker independently refuses jobs without persisted cost approval.
 - Transcript edits invalidate prior timings; the editor now re-runs the actual ElevenLabs forced-alignment endpoint to refresh word and character timings. VTT/SRT export uses the returned word timings.
 
 **Status:** IMPLEMENTED in code; contract and worker tests cover timestamp validation, durable persistence, consent revocation, and cost-estimator behavior. CI verification is pending. No live provider request or paid call was made. Production acceptance still requires a configured ElevenLabs key with Speech-to-Text, Forced Alignment and Models permissions; configured effective rates; PostgreSQL, Redis/RQ, private S3 storage, and `ffprobe`; plus a real transcript and alignment artifact inspection. Provider cost estimates use operator-supplied rates and a margin; actual billing may differ.
