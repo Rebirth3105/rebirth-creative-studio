@@ -22,7 +22,7 @@ class AuthenticationPrimitiveTests(unittest.TestCase):
         with patch.dict(os.environ, {"AUTH_SECRET_KEY": "a" * 48}):
             token, session_id, digest, expires = issue_session_token(
                 "9a4f7e21-ec66-4f68-a4b1-3ad4a54a2c2d",
-                now=datetime(2026, 12, 24, tzinfo=timezone.utc),
+                now=datetime.now(timezone.utc),
             )
             claims = decode_session_token(token)
             self.assertEqual(claims["sid"], str(session_id))
