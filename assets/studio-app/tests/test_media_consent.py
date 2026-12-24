@@ -125,6 +125,17 @@ class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(granted.status_code, 200, granted.text)
         consent_id = granted.json()["id"]
 
+        audio_job = JobEstimateRequest(
+            project_id=str(self.project_id), provider="runway",
+            capability="audio_to_video",
+            payload={"source_asset_id": str(self.asset_id), "prompt": "cinematic scenes"},
+        )
+        with self.factory() as db:
+            owner = db.query(User).filter_by(id=self.user.id).one()
+            with self.assertRaises(HTTPException) as unavailable:
+                await _estimate(audio_job, owner, db)
+            self.assertEqual(unavailable.exception.status_code, 409)
+
         with self.factory() as db:
             owner = db.query(User).filter_by(id=self.user.id).one()
             asset = db.query(Asset).filter_by(id=self.asset_id).one()
