@@ -17,7 +17,7 @@ def build_provider_registry() -> ProviderRegistry:
     )
     if configured:
         registry.register(ElevenLabsMusicAdapter())
-    if os.getenv("AI_VIDEO_API_KEY", "").strip() or os.getenv("RUNWAYML_API_SECRET", "").strip():
+    if (os.getenv("AI_VIDEO_API_KEY", "").strip() or os.getenv("AI_IMAGE_TO_VIDEO_API_KEY", "").strip() or os.getenv("RUNWAYML_API_SECRET", "").strip()):
         registry.register(RunwayTextToVideoAdapter())
     if os.getenv("AI_LYRICS_API_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip():
         registry.register(OpenAIResponsesLyricsAdapter())
