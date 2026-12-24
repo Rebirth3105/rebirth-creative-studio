@@ -23,7 +23,7 @@ from assets import (
     router as assets_router,
 )
 from auth_routes import _memory_hits, _memory_lock, get_auth_db, router as auth_router
-from models import Asset, Base, Project, ProviderJob as ProviderJobRecord, User
+from models import Asset, Base, ConsentRecord, Project, ProviderJob as ProviderJobRecord, User
 from worker import ExternalMediaConsentError, _submit_with_consent_lock
 from providers import Capability, JobState
 from jobs import JobEstimateRequest, _estimate
@@ -318,7 +318,16 @@ class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
                 mime_type="image/jpeg", size_bytes=len(image_bytes),
                 sha256="d" * 64, status="READY",
             )
-            db.add(image); db.commit(); image_id = image.id
+            db.add(image); db.flush(); image_id = image.id
+            policy = _consent_disclosure("runway", IMAGE_CONSENT_PURPOSE)
+            consent = ConsentRecord(
+                owner_id=self.user.id, asset_id=image.id, provider="runway",
+                purpose=IMAGE_CONSENT_PURPOSE,
+                consent_text_version=policy["consent_text_version"],
+                consent_text_sha256=policy["consent_text_sha256"],
+                rights_confirmed=True,
+            )
+            db.add(consent); db.commit(); consent_id = consent.id
 
         class FakeBody:
             def read(self, size=-1): return image_bytes[:size]
@@ -336,7 +345,7 @@ class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
             "APP_BASE_URL": "https://studio.example",
             "AUTH_SECRET_KEY": "c" * 48,
         }), patch("assets.S3MediaStorage", FakeStorage):
-            signed = create_provider_source_url(image_id)
+            signed = create_provider_source_url(image_id, consent_id)
             parsed = urlsplit(signed)
             path = parsed.path + "?" + parsed.query
             head = await self.client.head(path)
