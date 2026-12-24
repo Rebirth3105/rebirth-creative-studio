@@ -166,3 +166,8 @@ The local multitrack WAV export now includes an explicit sample-peak normalizati
 ## Forced-alignment character timestamp validation hardening
 
 The alignment worker now validates character-level timestamps against the same server-probed source duration used for cost approval. It rejects non-finite or negative timestamps, end-before-start ranges, non-monotonic starts, implausibly long character spans, and timestamps beyond the source duration plus the existing two-second provider tolerance. Regression coverage now includes valid bounded characters, out-of-duration characters, non-monotonic ordering, and non-finite values. This prevents malformed provider character timing data from being persisted or used by downstream subtitle/editor features. This is contract/worker-level verification; live ElevenLabs acceptance remains pending.
+
+
+## Visualizer browser-test scheduling hardening (2026-12-24)
+
+The browser acceptance test no longer stops visualizer capture after a fixed 1.8-second wall-clock sleep. It waits until the actual source audio element has advanced to at least 1.5 seconds, then allows an additional 250 ms for MediaRecorder to flush video frames before stopping. This addresses CI scheduling variance where a fixed sleep could elapse before playback had meaningfully advanced, producing a valid but too-short WebM. The test retains its decoded PCM non-silence, clipping, minimum-duration, decoded-frame, A/V drift, browser-preview, and timeline assertions; no acceptance thresholds were weakened. Change committed as `ecce53d8dbd507e7fc750a2653e42405daf44168`. GitHub Actions run `51678907029` was queued at documentation update time; do not mark this change verified until that run completes.
