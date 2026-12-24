@@ -5,7 +5,6 @@ explicit provider-processing authorization and stores the source audio privately
 """
 from __future__ import annotations
 
-import hashlib
 import os
 import uuid
 from datetime import datetime, timezone
@@ -28,14 +27,19 @@ MAX_TRANSCRIPT_TEXT = 500_000
 
 def _valid_audio_signature(content_type: str, audio: bytes) -> bool:
     signatures = {
-        "audio/mpeg": audio.startswith(b"ID3") or (len(audio) > 1 and audio[0] == 0xFF and (audio[1] & 0xE0) == 0xE0),
-        "audio/mp3": audio.startswith(b"ID3") or (len(audio) > 1 and audio[0] == 0xFF and (audio[1] & 0xE0) == 0xE0),
-        "audio/wav": audio.startswith(b"RIFF") and audio[8:12] == b"WAVE",
-        "audio/x-wav": audio.startswith(b"RIFF") and audio[8:12] == b"WAVE",
-        "audio/mp4": len(audio) > 8 and audio[4:8] == b"ftyp",
-        "audio/webm": audio.startswith(bytes.fromhex("1a45dfa3")),
+        "audio/mpeg": lambda data: data.startswith(b"ID3") or (
+            len(data) > 1 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0
+        ),
+        "audio/mp3": lambda data: data.startswith(b"ID3") or (
+            len(data) > 1 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0
+        ),
+        "audio/wav": lambda data: data.startswith(b"RIFF") and data[8:12] == b"WAVE",
+        "audio/x-wav": lambda data: data.startswith(b"RIFF") and data[8:12] == b"WAVE",
+        "audio/mp4": lambda data: len(data) > 8 and data[4:8] == b"ftyp",
+        "audio/webm": lambda data: data.startswith(bytes.fromhex("1a45dfa3")),
     }
-    return bool(signatures.get(content_type) and signatures[content_type](audio[:512]))
+    validator = signatures.get(content_type)
+    return bool(validator and validator(audio[:512]))
 
 
 def _api_key() -> str:
@@ -90,7 +94,7 @@ def _validate_words(words: Any, duration_limit: float | None = None) -> list[dic
     previous_start = 0.0
     for item in words:
         if not isinstance(item, dict):
-            continue
+            raise ValueError("Provider returned a malformed word timing.")
         word = str(item.get("text") or "")
         start, end = item.get("start"), item.get("end")
         if (not word or not isinstance(start, (int, float)) or isinstance(start, bool)
