@@ -253,7 +253,7 @@ function renderTranscriptWords(words){
     if(!words.length){host.textContent='No word timing data returned.';return;}
     words.filter(w=>w.type==='word'||!w.type).forEach((word,index)=>{
         const row=document.createElement('div');row.className='track-row';
-        const seek=document.createElement('button');seek.type='button';seek.className='textbtn transcript-word-seek';seek.textContent=word.text;
+        const seek=document.createElement('button');seek.type='button';seek.className='textbtn transcript-word transcript-word-seek';seek.textContent=word.text;
         seek.dataset.start=String(Number(word.start)||0);seek.dataset.end=String(Number(word.end)||0);
         seek.title='Word '+(index+1)+' at '+Number(word.start).toFixed(3)+' seconds';
         seek.onclick=()=>seekProjectTime(Number(word.start)||0);
