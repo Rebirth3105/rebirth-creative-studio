@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import os
 import uuid
+import hashlib
+import tempfile
 from typing import Any, Mapping
 
 import httpx
 
 from providers import Capability, JobState, ProviderHealth, ProviderJob
-from storage import S3MediaStorage
+from storage import MAX_MEDIA_BYTES, S3MediaStorage
 
 
 API_BASE = "https://api.elevenlabs.io/v1"
@@ -115,27 +117,37 @@ class ElevenLabsMusicAdapter:
         request_body = build_music_request(capability, payload)
         storage = S3MediaStorage()
         storage.assert_ready()
-        async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as client:
-            response = await client.post(
-                f"{API_BASE}/music",
-                headers={"xi-api-key": key, "Content-Type": "application/json"},
-                json=request_body,
-            )
-        if response.status_code != 200:
-            # Never propagate raw vendor bodies or headers; they may contain sensitive data.
-            raise RuntimeError(f"ElevenLabs Music API returned HTTP {response.status_code}.")
-        content_type = response.headers.get("content-type", "audio/mpeg").split(";", 1)[0].lower()
         kind = "instrumental" if capability == Capability.INSTRUMENTAL else "mix"
-        stored = storage.put_bytes(
-            owner_id=owner_id,
-            project_id=str(project_id) if project_id else None,
-            kind=kind,
-            content_type=content_type,
-            content=response.content,
-        )
+        digest = hashlib.sha256()
+        size_bytes = 0
+        song_id = None
+        content_type = "audio/mpeg"
+        with tempfile.SpooledTemporaryFile(max_size=16 * 1024 * 1024, mode="w+b") as audio_file:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0)) as client:
+                async with client.stream(
+                    "POST", f"{API_BASE}/music",
+                    headers={"xi-api-key": key, "Content-Type": "application/json"},
+                    json=request_body,
+                ) as response:
+                    if response.status_code != 200:
+                        # Never propagate raw vendor bodies or headers; they may contain sensitive data.
+                        raise RuntimeError(f"ElevenLabs Music API returned HTTP {response.status_code}.")
+                    content_type = response.headers.get("content-type", "audio/mpeg").split(";", 1)[0].lower()
+                    song_id = response.headers.get("song-id")
+                    async for chunk in response.aiter_bytes(1024 * 1024):
+                        size_bytes += len(chunk)
+                        if size_bytes > MAX_MEDIA_BYTES:
+                            raise RuntimeError("Generated audio exceeds the 500 MiB storage limit.")
+                        digest.update(chunk)
+                        audio_file.write(chunk)
+            audio_file.seek(0)
+            stored = storage.put_fileobj(
+                owner_id, str(project_id) if project_id else None,
+                kind, content_type, audio_file, size_bytes, digest.hexdigest(),
+            )
         stored.update({
             "provider": self.provider_id,
-            "provider_song_id": response.headers.get("song-id"),
+            "provider_song_id": song_id,
             "model": request_body["model_id"],
             "capability": capability.value,
         })
