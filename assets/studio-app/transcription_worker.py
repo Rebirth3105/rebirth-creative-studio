@@ -126,8 +126,8 @@ def process_transcription_job(job_id: str) -> str:
         db.commit()
 
     try:
-        if not _api_key():
-            raise RuntimeError("Speech provider credentials are not configured.")
+        if not _api_key("alignment" if operation == "align" else "transcription"):
+            raise RuntimeError("Speech provider credentials are not configured for this operation.")
         if asset is None:
             raise ValueError("The private source audio asset is unavailable.")
         if operation == "align" and (transcript is None or not transcript.text.strip()):
