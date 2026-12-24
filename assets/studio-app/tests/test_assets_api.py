@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 from assets import router as assets_router
 from auth_routes import _memory_hits, _memory_lock, get_auth_db, router as auth_router
-from models import Asset, Base
+from models import Asset, Base, ConsentRecord
 from projects import router as projects_router
 
 
@@ -131,6 +131,11 @@ class AssetAccessTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(intent.status_code, 200, intent.text)
         asset_id = intent.json()["asset_id"]
+        with self.factory() as db:
+            consent = db.query(ConsentRecord).filter(ConsentRecord.asset_id == __import__("uuid").UUID(asset_id)).first()
+            self.assertIsNotNone(consent)
+            self.assertTrue(consent.rights_confirmed)
+            self.assertEqual(consent.provider, "private_storage")
 
         pending_download = await self.owner.get("/api/assets/" + asset_id + "/download")
         self.assertEqual(pending_download.status_code, 409)
