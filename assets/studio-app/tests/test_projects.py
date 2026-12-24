@@ -87,6 +87,44 @@ class ProjectOwnershipTests(unittest.IsolatedAsyncioTestCase):
         own = await self.client_a.get(f"/api/projects/{project_id}")
         self.assertEqual(own.status_code, 200)
         self.assertEqual(own.json()["manifest"]["lyrics"], "A complete song draft")
+        self.assertEqual(own.json()["version"], 1)
+
+        csrf = self.client_a.cookies.get("rebirth_csrf")
+        updated = await self.client_a.put(
+            f"/api/projects/{project_id}",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "title": "Updated project",
+                "expected_version": 1,
+                "manifest": {"lyrics": "Revised lyrics"},
+            },
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()["version"], 2)
+
+        stale = await self.client_a.put(
+            f"/api/projects/{project_id}",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "title": "Stale overwrite",
+                "expected_version": 1,
+                "manifest": {"lyrics": "Must not overwrite"},
+            },
+        )
+        self.assertEqual(stale.status_code, 409)
+
+        versions = await self.client_a.get(f"/api/projects/{project_id}/versions")
+        self.assertEqual([item["version"] for item in versions.json()["versions"]], [2, 1])
+        original = await self.client_a.get(f"/api/projects/{project_id}/versions/1")
+        self.assertEqual(original.json()["manifest"]["lyrics"], "A complete song draft")
+
+        restored = await self.client_a.post(
+            f"/api/projects/{project_id}/restore/1",
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(restored.status_code, 200)
+        self.assertEqual(restored.json()["version"], 3)
+        self.assertEqual(restored.json()["manifest"]["lyrics"], "A complete song draft")
 
         other_user = await self.client_b.get(f"/api/projects/{project_id}")
         self.assertEqual(other_user.status_code, 404)
