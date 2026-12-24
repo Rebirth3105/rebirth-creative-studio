@@ -143,6 +143,28 @@ class TranscriptionWorkerTests(unittest.TestCase):
                         {"text": "x", "start": start, "end": end},
                     ])
 
+    def test_character_validator_rejects_timestamps_beyond_source_duration(self):
+        with self.assertRaises(ValueError):
+            transcription_worker._validate_characters(
+                [{"text": "x", "start": 11.9, "end": 12.1}],
+                duration_limit=10,
+            )
+
+    def test_character_validator_rejects_non_monotonic_timestamps(self):
+        with self.assertRaises(ValueError):
+            transcription_worker._validate_characters([
+                {"text": "a", "start": 1.0, "end": 1.1},
+                {"text": "b", "start": 0.8, "end": 0.9},
+            ], duration_limit=2)
+
+    def test_character_validator_accepts_valid_source_bounded_timestamps(self):
+        result = transcription_worker._validate_characters([
+            {"text": "h", "start": 0.0, "end": 0.1},
+            {"text": "i", "start": 0.1, "end": 0.2},
+        ], duration_limit=1)
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[-1]["end"], 0.2)
+
     def test_missing_cost_approval_prevents_provider_request(self):
         with self.factory() as db:
             task = TranscriptionJob(
