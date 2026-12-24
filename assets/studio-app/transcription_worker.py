@@ -200,7 +200,7 @@ def process_transcription_job(job_id: str) -> str:
                 factory, task.owner_id, asset.id, "/forced-alignment",
                 {"text": transcript.text}, audio, filename, asset.mime_type,
             )
-            words = _validate_words(result.get("words") or [])
+            words = _validate_words(result.get("words") or [], duration_limit=approved_duration)
             if not words:
                 raise ValueError("The alignment provider returned no word timings.")
             characters = _validate_characters(result.get("characters") or [])
