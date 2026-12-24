@@ -378,6 +378,9 @@ async function startAudioVisualizer(){
             visualizerContext=new (window.AudioContext||window.webkitAudioContext)();
             visualizerAnalyser=visualizerContext.createAnalyser();visualizerAnalyser.fftSize=2048;
             visualizerSource=visualizerContext.createMediaElementSource(audio);
+            // Keep playback audible while giving the recorder a direct, unmodified
+            // audio route. The analyser is for visualization only; it must not be
+            // the sole path feeding the encoded audio track.
             visualizerSource.connect(visualizerAnalyser);
             visualizerAnalyser.connect(visualizerContext.destination);
         }
@@ -387,14 +390,22 @@ async function startAudioVisualizer(){
         visualizerRecordedDuration=0;
         visualizerChunks=[];
         visualizerAudioDestination=visualizerContext.createMediaStreamDestination();
-        visualizerAnalyser.connect(visualizerAudioDestination);
+        visualizerSource.connect(visualizerAudioDestination);
         visualizerCanvasStream=canvas.captureStream(30);
-        const stream=new MediaStream([...visualizerCanvasStream.getVideoTracks(),...visualizerAudioDestination.stream.getAudioTracks()]);
+        const videoTracks=visualizerCanvasStream.getVideoTracks();
+        const audioTracks=visualizerAudioDestination.stream.getAudioTracks();
+        if(!videoTracks.length)throw Error('Canvas capture did not provide a video track.');
+        if(!audioTracks.length)throw Error('Web Audio did not provide an audio track for the recording.');
+        if(audioTracks.some(track=>track.readyState!=='live'||!track.enabled))throw Error('The visualizer audio track is not live and enabled.');
+        const stream=new MediaStream([...videoTracks,...audioTracks]);
         const mime=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(type=>MediaRecorder.isTypeSupported(type));
         if(!mime)throw Error('No supported WebM recording format is available in this browser.');
         visualizerRecorder=new MediaRecorder(stream,{mimeType:mime});
         visualizerRecorder.ondataavailable=event=>{if(event.data&&event.data.size)visualizerChunks.push(event.data);};
         visualizerRecorder.onerror=event=>{status.textContent='Visualizer recording error: '+(event.error?.message||'unknown media recorder error');};
+        visualizerRecorder.onstart=()=>{
+            status.textContent='Recording video with live audio track ('+mime+'). Start audio playback…';
+        };
         visualizerRecorder.onstop=()=>{
             const blob=new Blob(visualizerChunks,{type:'video/webm'});
             if(!blob.size){status.textContent='No video data was recorded.';return;}
