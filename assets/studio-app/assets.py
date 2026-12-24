@@ -130,7 +130,9 @@ def create_upload_intent(body: UploadIntentRequest, request: Request,
     except Exception:
         raise HTTPException(503, "Private media storage is unavailable.")
 
+    asset_id = uuid.uuid4()
     asset = Asset(
+        id=asset_id,
         owner_id=user.id,
         project_id=project.id,
         kind=body.kind,
@@ -150,7 +152,7 @@ def create_upload_intent(body: UploadIntentRequest, request: Request,
     consent_text = "I confirm that I own or have permission to upload and store this media in my private REBIRTH project storage."
     db.add(ConsentRecord(
         owner_id=user.id,
-        asset_id=asset.id,
+        asset_id=asset_id,
         provider="private_storage",
         purpose="asset_storage",
         consent_text_version="asset-storage-v1",
