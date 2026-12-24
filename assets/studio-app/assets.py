@@ -94,16 +94,22 @@ CONSENT_POLICIES = {
     },
 }
 CONSENT_PURPOSE = "audio_to_video"
+TRANSCRIPTION_PURPOSE = "speech_to_text"
 CONSENT_VERSION = "audio-to-video-disclosure-v1"
+TRANSCRIPTION_CONSENT_VERSION = "speech-to-text-disclosure-v1"
 
 
-def _consent_disclosure(provider: str) -> dict[str, Any]:
+def _consent_disclosure(provider: str, purpose: str = CONSENT_PURPOSE) -> dict[str, Any]:
     policy = CONSENT_POLICIES.get(provider)
     if not policy:
         raise HTTPException(422, "No reviewed external-media disclosure exists for this provider.")
+    if purpose not in {CONSENT_PURPOSE, TRANSCRIPTION_PURPOSE}:
+        raise HTTPException(422, "Unsupported external-media processing purpose.")
     data_description = ", ".join(policy["data_shared"])
+    task = "speech-to-text transcription with word-level timestamps" if purpose == TRANSCRIPTION_PURPOSE else "audio-to-video generation"
+    version = TRANSCRIPTION_CONSENT_VERSION if purpose == TRANSCRIPTION_PURPOSE else CONSENT_VERSION
     text = (
-        f"I authorize {policy['name']} to receive this selected audio for audio-to-video generation only. "
+        f"I authorize {policy['name']} to receive this selected audio for {task} only. "
         f"Data shared: {data_description}. Reason: {policy['reason']} "
         f"Retention and processing: {policy['retention']} "
         f"Provider privacy policy: {policy['privacy_url']} "
@@ -111,8 +117,8 @@ def _consent_disclosure(provider: str) -> dict[str, Any]:
         "This authorization applies only to this provider, this asset, and this purpose, "
         "and may be revoked for future processing."
     )
-    return {**policy, "provider": provider, "purpose": CONSENT_PURPOSE,
-            "consent_text_version": CONSENT_VERSION, "consent_text": text,
+    return {**policy, "provider": provider, "purpose": purpose,
+            "consent_text_version": version, "consent_text": text,
             "consent_text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
 
 
@@ -132,9 +138,9 @@ def require_external_media_consent(
     """Enforce exact asset/provider/purpose consent immediately before submission."""
     if asset.owner_id != user.id or asset.status != "READY" or not asset.kind in {"source_audio", "recording", "mix", "vocal", "instrumental", "stem"}:
         raise HTTPException(404, "Eligible audio asset not found.")
-    if purpose != CONSENT_PURPOSE:
+    if purpose not in {CONSENT_PURPOSE, TRANSCRIPTION_PURPOSE}:
         raise HTTPException(422, "Unsupported external-media processing purpose.")
-    policy = _consent_disclosure(provider)
+    policy = _consent_disclosure(provider, purpose)
     query = db.query(ConsentRecord).filter(
         ConsentRecord.owner_id == user.id,
         ConsentRecord.asset_id == asset.id,
@@ -158,12 +164,13 @@ def list_external_media_consent_policies(
     purpose: str = Query(default=CONSENT_PURPOSE),
     user: User = Depends(get_current_user),
 ):
-    if purpose != CONSENT_PURPOSE:
+    if purpose not in {CONSENT_PURPOSE, TRANSCRIPTION_PURPOSE}:
         raise HTTPException(422, "Unsupported external-media processing purpose.")
-    configured = os.getenv("AI_AUDIO_TO_VIDEO_PROVIDER", "").strip().lower()
+    env_name = "AI_TRANSCRIPTION_PROVIDER" if purpose == TRANSCRIPTION_PURPOSE else "AI_AUDIO_TO_VIDEO_PROVIDER"
+    configured = os.getenv(env_name, "").strip().lower()
     if not configured:
-        return {"purpose": purpose, "providers": [], "message": "No audio-to-video provider is configured. No external transfer is available."}
-    disclosure = _consent_disclosure(configured)
+        return {"purpose": purpose, "providers": [], "message": "No provider is configured. No external transfer is available."}
+    disclosure = _consent_disclosure(configured, purpose)
     return {"purpose": purpose, "providers": [disclosure]}
 
 
@@ -176,12 +183,13 @@ def grant_external_media_consent(
     _rate_limit(request, "external-media-consent", limit=20, window=3600)
     if not body.authorize_external_processing or not body.rights_confirmed:
         raise HTTPException(400, "Explicit external-processing authorization and rights confirmation are required.")
-    if body.purpose != CONSENT_PURPOSE:
+    if body.purpose not in {CONSENT_PURPOSE, TRANSCRIPTION_PURPOSE}:
         raise HTTPException(422, "Unsupported external-media processing purpose.")
-    configured = os.getenv("AI_AUDIO_TO_VIDEO_PROVIDER", "").strip().lower()
+    env_name = "AI_TRANSCRIPTION_PROVIDER" if body.purpose == TRANSCRIPTION_PURPOSE else "AI_AUDIO_TO_VIDEO_PROVIDER"
+    configured = os.getenv(env_name, "").strip().lower()
     if not configured or body.provider != configured:
         raise HTTPException(409, "Consent can only be granted for the currently configured audio-to-video provider.")
-    policy = _consent_disclosure(body.provider)
+    policy = _consent_disclosure(body.provider, body.purpose)
     if body.consent_text_version != policy["consent_text_version"]:
         raise HTTPException(409, "The consent disclosure changed. Review the current disclosure and try again.")
     asset = _owned_asset(body.asset_id, user, db)
@@ -212,10 +220,13 @@ def grant_external_media_consent(
 @router.get("/consents")
 def list_external_media_consents(
     asset_id: str | None = Query(default=None),
+    purpose: str = Query(default=CONSENT_PURPOSE),
     user: User = Depends(get_current_user), db: Session = Depends(get_auth_db),
 ):
+    if purpose not in {CONSENT_PURPOSE, TRANSCRIPTION_PURPOSE}:
+        raise HTTPException(422, "Unsupported external-media processing purpose.")
     query = db.query(ConsentRecord).filter(
-        ConsentRecord.owner_id == user.id, ConsentRecord.purpose == CONSENT_PURPOSE,
+        ConsentRecord.owner_id == user.id, ConsentRecord.purpose == purpose,
     )
     if asset_id:
         asset = _owned_asset(asset_id, user, db)
@@ -241,7 +252,7 @@ def revoke_external_media_consent(
         raise HTTPException(404, "Consent record not found.")
     record = db.query(ConsentRecord).filter(
         ConsentRecord.id == parsed, ConsentRecord.owner_id == user.id,
-        ConsentRecord.purpose == CONSENT_PURPOSE,
+        ConsentRecord.purpose.in_([CONSENT_PURPOSE, TRANSCRIPTION_PURPOSE]),
     ).with_for_update().first()
     if record is None:
         raise HTTPException(404, "Consent record not found.")
