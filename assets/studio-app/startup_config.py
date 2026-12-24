@@ -79,10 +79,15 @@ def validate_startup_configuration(env: Mapping[str, str] | None = None) -> list
 
     try:
         active_limit = int(values.get("MAX_ACTIVE_PROVIDER_JOBS_PER_USER", "3"))
+        storage_quota = int(values.get("MAX_USER_STORAGE_BYTES", "0"))
     except Exception:
-        raise ValueError("MAX_ACTIVE_PROVIDER_JOBS_PER_USER must be an integer.")
+        raise ValueError("Active-job and storage quota settings must be integers.")
     if active_limit < 1:
         raise ValueError("MAX_ACTIVE_PROVIDER_JOBS_PER_USER must be positive.")
+    if values.get("MAX_USER_STORAGE_BYTES", "").strip() and storage_quota < 1:
+        raise ValueError("MAX_USER_STORAGE_BYTES must be positive.")
+    if not values.get("MAX_USER_STORAGE_BYTES", "").strip():
+        warnings.append("User media uploads are disabled until MAX_USER_STORAGE_BYTES is configured.")
 
     if values.get("AI_LYRICS_PROVIDER") and not (values.get("AI_LYRICS_API_KEY") or values.get("OPENAI_API_KEY")):
         warnings.append("A lyrics provider is selected but its server-side API key is missing.")
