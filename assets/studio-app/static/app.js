@@ -755,8 +755,10 @@ async function saveCloudProject(){
         setStatus('saveState','Saved locally and to private cloud project storage');
         $('accountStatus').textContent='Cloud save complete.';
         await loadCloudProjects();
+        return true;
     }catch(error){
         $('accountStatus').textContent='Cloud save failed: '+error.message;
+        return false;
     }
 }
 
@@ -805,6 +807,128 @@ $('accountLogout').onclick=async()=>{
 };
 
 $('saveCloudProject').onclick=saveCloudProject;
+
+let activeAILyricsJobId=null;
+
+async function generateAILyrics(){
+    const button=$('generateAILyrics');
+    const status=$('aiLyricsStatus');
+    button.disabled=true;
+    try{
+        if(!project.cloudId){
+            const saved=await saveCloudProject();
+            if(!saved||!project.cloudId)throw Error('Sign in and save this project to the cloud before AI generation.');
+        }else{
+            const saved=await saveCloudProject();
+            if(!saved)throw Error('Could not save the current project before generation.');
+        }
+        const request={
+            project_id:project.cloudId,
+            provider:'openai',
+            capability:'lyrics',
+            payload:{
+                idea:$('lyricTheme').value,
+                genre:$('lyricGenre').value,
+                language:$('lyricLanguage').value,
+                mood:'uplifting',
+                vocal_direction:'melodic sung lead vocal, expressive phrasing, clear intelligible lyrics',
+                tempo_bpm:100,
+                key:'artist choice'
+            }
+        };
+        status.textContent='Checking OpenAI provider health and calculating the current estimate…';
+        const estimate=await studioApi('/api/jobs/estimate',{method:'POST',body:JSON.stringify(request)});
+        const approved=confirm(
+            'Generate real AI lyrics using '+estimate.provider+'?\nEstimated cost: 
+$('restoreLocalBackup').onclick=()=>{
+    const backup=localStorage.getItem('rebirthStudioPreviousLocalProject');
+    if(!backup){
+        alert('No previous local manifest backup is available.');
+        return;
+    }
+    if(!confirm('Restore the previous local project manifest? The current workspace manifest will be replaced.'))return;
+    try{
+        project=JSON.parse(backup);
+        project.cloudManifestOnly=true;
+        delete project.cloudId;
+        delete project.cloudVersion;
+        $('lyricsText').value=project.lyrics||'';
+        $('songTitle').value=project.songTitle||'';
+        audioItems=[];
+        videoItems=[];
+        takes=[];
+        renderTracks();
+        renderVideoTracks();
+        localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
+        setStatus('saveState','Previous local manifest restored; media files remain separate');
+        renderProjectInfo();
+    }catch(error){
+        alert('The saved local backup could not be restored: '+error.message);
+    }
+};
+
+
+refreshAccount();
++estimate.estimated_cost_usd+' USD\nModel: '+(estimate.details.model||'configured model')+'\nThis estimate includes the configured safety margin.'
+        );
+        if(!approved){
+            status.textContent='Generation cancelled before submission. No provider job was created.';
+            return;
+        }
+        const idempotencyKey=(crypto&&crypto.randomUUID)?crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(16).slice(2);
+        status.textContent='Submitting the confirmed AI lyrics job…';
+        const job=await studioApi('/api/jobs',{
+            method:'POST',
+            body:JSON.stringify({
+                ...request,
+                confirm_cost:true,
+                confirmed_cost_usd:estimate.estimated_cost_usd,
+                idempotency_key:idempotencyKey
+            })
+        });
+        activeAILyricsJobId=job.id;
+        $('cancelAILyrics').disabled=false;
+        status.textContent='AI lyrics job '+job.id+' is '+job.state+'. Waiting for provider-reported updates…';
+        for(let attempt=0;attempt<1440;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,5000));
+            const current=await studioApi('/api/jobs/'+encodeURIComponent(job.id));
+            status.textContent='AI lyrics job state: '+current.state+'.';
+            if(current.state==='COMPLETED'){
+                const result=current.result||{};
+                if(!result.lyrics)throw Error('Provider job completed without a validated lyrics result.');
+                $('lyricsText').value=result.lyrics;
+                $('songTitle').value=result.title||$('songTitle').value;
+                persist();
+                await saveCloudProject();
+                status.textContent='Real AI lyrics generated and saved as a project revision.';
+                setStatus('saveState','AI lyrics saved to cloud project');
+                return;
+            }
+            if(current.state==='FAILED'||current.state==='CANCELLED'){
+                throw Error(current.error_message||('Provider job ended with state '+current.state+'.'));
+            }
+        }
+        throw Error('Status polling reached the two-hour limit. The durable job remains available in cloud job history.');
+    }catch(error){
+        status.textContent='AI lyrics unavailable: '+error.message;
+    }finally{
+        activeAILyricsJobId=null;
+        $('cancelAILyrics').disabled=true;
+        button.disabled=false;
+    }
+}
+
+$('generateAILyrics').onclick=generateAILyrics;
+$('cancelAILyrics').onclick=async()=>{
+    if(!activeAILyricsJobId)return;
+    try{
+        const result=await studioApi('/api/jobs/'+encodeURIComponent(activeAILyricsJobId)+'/cancel',{method:'POST'});
+        $('aiLyricsStatus').textContent='Cancellation state: '+result.state+'.';
+    }catch(error){
+        $('aiLyricsStatus').textContent='Cancellation not confirmed: '+error.message;
+    }
+};
+
 
 $('restoreLocalBackup').onclick=()=>{
     const backup=localStorage.getItem('rebirthStudioPreviousLocalProject');
