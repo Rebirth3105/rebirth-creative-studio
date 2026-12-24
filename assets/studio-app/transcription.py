@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -311,6 +311,17 @@ def get_transcription_job(job_id: str, user: User = Depends(get_current_user),
     ).first()
     if row is None:
         raise HTTPException(404, "Transcription job not found.")
+    if row.state == "RUNNING":
+        started = row.started_at
+        if started is not None and started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)
+        if started is None or datetime.now(timezone.utc) - started >= timedelta(minutes=25):
+            row.state = "FAILED"
+            row.error_code = "worker_interrupted"
+            row.error_message = "The worker stopped during processing. Check provider usage before submitting a new request."
+            row.completed_at = datetime.now(timezone.utc)
+            db.commit()
+            db.refresh(row)
     return _serialize_task(row)
 
 
