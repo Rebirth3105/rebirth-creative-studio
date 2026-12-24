@@ -78,7 +78,7 @@ def _estimate_metered_cost(duration_seconds: float, operation: str) -> Decimal:
         margin = Decimal(os.getenv("AI_COST_ESTIMATE_MARGIN", "1.20"))
     except InvalidOperation:
         raise HTTPException(503, "Speech processing pricing configuration is invalid.")
-    if rate <= 0 or not Decimal("1.0") <= margin <= Decimal("3.0"):
+    if not rate.is_finite() or not margin.is_finite() or rate <= 0 or not Decimal("1.0") <= margin <= Decimal("3.0"):
         raise HTTPException(503, "Speech processing pricing configuration is invalid.")
     amount = Decimal(str(duration_seconds)) / Decimal("60") * rate * margin
     return amount.quantize(Decimal("0.0001"), rounding=ROUND_CEILING)
