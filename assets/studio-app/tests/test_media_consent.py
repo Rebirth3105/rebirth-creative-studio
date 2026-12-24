@@ -1,6 +1,8 @@
 import os
 import unittest
 import uuid
+from datetime import datetime, timezone
+from decimal import Decimal
 from unittest.mock import patch
 
 import httpx
@@ -17,7 +19,8 @@ from assets import (
     router as assets_router,
 )
 from auth_routes import _memory_hits, _memory_lock, get_auth_db, router as auth_router
-from models import Asset, Base, Project, User
+from models import Asset, Base, Project, ProviderJob as ProviderJobRecord, User
+from worker import ExternalMediaConsentError, _submit_with_consent_lock
 from jobs import JobEstimateRequest, _estimate
 
 
@@ -196,6 +199,61 @@ class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.assertEqual(response.status_code, 400)
+
+    async def test_worker_rechecks_consent_before_each_provider_transfer(self):
+        policy = _consent_disclosure("runway")
+        csrf = self.client.cookies.get("rebirth_csrf")
+        granted = await self.client.post(
+            "/api/assets/consents",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "asset_id": str(self.asset_id), "provider": "runway",
+                "purpose": CONSENT_PURPOSE,
+                "consent_text_version": policy["consent_text_version"],
+                "rights_confirmed": True, "authorize_external_processing": True,
+            },
+        )
+        self.assertEqual(granted.status_code, 200, granted.text)
+        with self.factory() as db:
+            job = ProviderJobRecord(
+                owner_id=self.user.id, project_id=self.project_id,
+                provider="runway", capability="audio_to_video", state="RUNNING",
+                idempotency_key="worker-consent-check",
+                request_json={"source_asset_id": str(self.asset_id)},
+                estimated_cost=Decimal("0.01"),
+                cost_approved_at=datetime.now(timezone.utc),
+            )
+            db.add(job)
+            db.commit()
+            job_id = job.id
+
+        class StubAdapter:
+            def __init__(self):
+                self.calls = 0
+
+            async def submit(self, capability, payload):
+                self.calls += 1
+                return {"submitted": True}
+
+        adapter = StubAdapter()
+        submitted = await _submit_with_consent_lock(
+            job_id, adapter, __import__("providers").Capability.AUDIO_TO_VIDEO,
+            {"source_asset_id": str(self.asset_id)}, self.factory,
+        )
+        self.assertEqual(submitted, {"submitted": True})
+        self.assertEqual(adapter.calls, 1)
+
+        revoked = await self.client.post(
+            f"/api/assets/consents/{granted.json()['id']}/revoke",
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(revoked.status_code, 200)
+        with self.assertRaises(ExternalMediaConsentError):
+            await _submit_with_consent_lock(
+                job_id, adapter, __import__("providers").Capability.AUDIO_TO_VIDEO,
+                {"source_asset_id": str(self.asset_id)}, self.factory,
+            )
+        self.assertEqual(adapter.calls, 1)
 
     async def test_disclosure_hash_covers_provider_data_and_retention_details(self):
         original = _consent_disclosure("runway")["consent_text_sha256"]
