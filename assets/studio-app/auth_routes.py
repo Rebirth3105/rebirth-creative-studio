@@ -135,11 +135,14 @@ def get_current_user(request: Request, db: Session = Depends(get_auth_db)) -> Us
     session_row = db.get(UserSession, session_id)
     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
     now = datetime.now(timezone.utc)
+    expires_at = session_row.expires_at if session_row is not None else now
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
     if (
         session_row is None
         or session_row.user_id != user_id
         or session_row.revoked_at is not None
-        or session_row.expires_at <= now
+        or expires_at <= now
         or not hmac.compare_digest(session_row.token_sha256, digest)
     ):
         raise HTTPException(401, "Session is invalid or expired.")
