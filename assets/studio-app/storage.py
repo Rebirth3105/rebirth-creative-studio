@@ -100,6 +100,9 @@ class S3MediaStorage:
             client = boto3.client("s3", **kwargs)
         self.client = client
 
+    def assert_ready(self) -> None:
+        self.client.head_bucket(Bucket=self.config.bucket)
+
     def create_upload_form(
         self, owner_id: str, project_id: str | None, kind: str,
         content_type: str, size_bytes: int, expires_seconds: int = 300,
