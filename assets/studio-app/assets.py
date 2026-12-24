@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import hashlib
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -12,7 +13,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from auth_routes import _rate_limit, get_auth_db, get_current_user, require_csrf
-from models import Asset, Project, User
+from models import Asset, ConsentRecord, Project, User
 from storage import MAX_MEDIA_BYTES, S3MediaStorage, validate_upload
 
 
@@ -24,6 +25,7 @@ class UploadIntentRequest(BaseModel):
     kind: str = Field(min_length=1, max_length=40)
     content_type: str = Field(min_length=1, max_length=160)
     size_bytes: int = Field(gt=0, le=MAX_MEDIA_BYTES)
+    rights_confirmed: bool
 
 
 def _owned_project(project_id: str, user: User, db: Session) -> Project:
@@ -72,6 +74,8 @@ def create_upload_intent(body: UploadIntentRequest, request: Request,
     require_csrf(request)
     _rate_limit(request, "asset-upload-intent", limit=10, window=3600)
     project = _owned_project(body.project_id, user, db)
+    if not body.rights_confirmed:
+        raise HTTPException(400, "Rights confirmation is required before private media upload.")
     try:
         validate_upload(body.kind, body.content_type, body.size_bytes)
     except ValueError as exc:
@@ -143,6 +147,16 @@ def create_upload_intent(body: UploadIntentRequest, request: Request,
         },
     )
     db.add(asset)
+    consent_text = "I confirm that I own or have permission to upload and store this media in my private REBIRTH project storage."
+    db.add(ConsentRecord(
+        owner_id=user.id,
+        asset_id=asset.id,
+        provider="private_storage",
+        purpose="asset_storage",
+        consent_text_version="asset-storage-v1",
+        consent_text_sha256=hashlib.sha256(consent_text.encode("utf-8")).hexdigest(),
+        rights_confirmed=True,
+    ))
     db.commit()
     db.refresh(asset)
     return {
