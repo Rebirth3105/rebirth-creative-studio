@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from auth_routes import _rate_limit, get_auth_db, get_current_user, require_csrf
 from models import Asset, Project, ProviderJob as ProviderJobRecord, User
-from assets import CONSENT_PURPOSE, require_external_media_consent
+from assets import CONSENT_PURPOSE, IMAGE_CONSENT_PURPOSE, require_external_media_consent
 from pricing import estimate_job_cost
 from provider_adapters import build_provider_registry
 from providers import Capability
@@ -82,24 +82,27 @@ async def _estimate(body: JobEstimateRequest, user: User, db: Session):
         requested_capability = Capability(body.capability)
     except ValueError:
         raise HTTPException(422, "Unsupported provider capability.")
-    if requested_capability == Capability.AUDIO_TO_VIDEO:
+    media_capabilities = {
+        Capability.AUDIO_TO_VIDEO: (CONSENT_PURPOSE, "audio"),
+        Capability.IMAGE_TO_VIDEO: (IMAGE_CONSENT_PURPOSE, "image"),
+    }
+    if requested_capability in media_capabilities:
+        purpose, media_label = media_capabilities[requested_capability]
         source_asset_id = body.payload.get("source_asset_id")
         if not isinstance(source_asset_id, str):
-            raise HTTPException(422, "Audio-to-video requires a persisted source_asset_id.")
+            raise HTTPException(422, f"{media_label.title()}-to-video requires a persisted source_asset_id.")
         try:
             parsed_asset_id = uuid.UUID(source_asset_id)
         except ValueError:
-            raise HTTPException(422, "Audio source asset identifier is invalid.")
+            raise HTTPException(422, f"{media_label.title()} source asset identifier is invalid.")
         source_asset = db.query(Asset).filter(
             Asset.id == parsed_asset_id, Asset.owner_id == user.id
         ).first()
         if source_asset is None or source_asset.project_id != project.id:
-            raise HTTPException(404, "Audio source asset not found in this project.")
-        # This check runs on the server for both estimates and submissions. A
-        # browser checkbox or a consent for another provider/asset/purpose is
-        # never sufficient authorization.
+            raise HTTPException(404, f"{media_label.title()} source asset not found in this project.")
+        # Consent is bound to the exact source asset, provider and purpose.
         require_external_media_consent(
-            db, user, source_asset, body.provider, CONSENT_PURPOSE,
+            db, user, source_asset, body.provider, purpose,
         )
     capability, adapter = _prepare(body.provider, body.capability, body.payload)
     try:
@@ -176,7 +179,7 @@ def _check_budget(owner_id: uuid.UUID, amount: Decimal, db: Session) -> None:
 
 
 def _ensure_media_storage(capability: Capability) -> None:
-    if capability not in {Capability.INSTRUMENTAL, Capability.FULL_SONG, Capability.TEXT_TO_VIDEO, Capability.SPEECH}:
+    if capability not in {Capability.INSTRUMENTAL, Capability.FULL_SONG, Capability.TEXT_TO_VIDEO, Capability.IMAGE_TO_VIDEO, Capability.SPEECH}:
         return
     raw_quota = os.getenv("MAX_USER_STORAGE_BYTES", "").strip()
     if not raw_quota:
@@ -206,7 +209,7 @@ def _storage_reservation(capability: Capability, payload: dict[str, Any]) -> int
         if not text:
             raise HTTPException(422, "Speech text is required for storage reservation.")
         return min(100 * 1024 * 1024, 1024 * 1024 + len(text) * 4096)
-    if capability == Capability.TEXT_TO_VIDEO:
+    if capability in {Capability.TEXT_TO_VIDEO, Capability.IMAGE_TO_VIDEO}:
         duration = int(payload.get("duration", 0))
         resolution = str(payload.get("resolution", "720p")).lower()
         bytes_per_second = {"480p": 1_000_000, "720p": 2_000_000, "1080p": 3_000_000, "2k": 5_000_000}.get(resolution)
