@@ -3,15 +3,16 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import func
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from auth_routes import get_auth_db, get_current_user, require_csrf
+from auth_routes import _rate_limit, get_auth_db, get_current_user, require_csrf
 from models import Project, ProviderJob as ProviderJobRecord, User
 from pricing import estimate_job_cost
 from provider_adapters import build_provider_registry
@@ -88,6 +89,47 @@ async def _estimate(body: JobEstimateRequest, user: User, db: Session):
     return capability, amount, details
 
 
+
+def _check_budget(owner_id: uuid.UUID, amount: Decimal, db: Session) -> None:
+    raw_budget = __import__("os").getenv("AI_USER_DAILY_BUDGET_USD", "").strip()
+    if not raw_budget:
+        raise HTTPException(503, "AI_USER_DAILY_BUDGET_USD must be configured before paid generation is enabled.")
+    try:
+        user_budget = Decimal(raw_budget)
+        max_active = int(__import__("os").getenv("MAX_ACTIVE_PROVIDER_JOBS_PER_USER", "3"))
+    except Exception:
+        raise HTTPException(503, "AI budget or concurrency configuration is invalid.")
+    if user_budget <= 0 or max_active < 1:
+        raise HTTPException(503, "AI user budget and active-job limit must be positive.")
+    cutoff = datetime.now(timezone.utc) - timedelta(days=1)
+    spent = db.query(func.coalesce(func.sum(ProviderJobRecord.estimated_cost), 0)).filter(
+        ProviderJobRecord.owner_id == owner_id,
+        ProviderJobRecord.created_at >= cutoff,
+        ProviderJobRecord.cost_approved_at.isnot(None),
+    ).scalar() or Decimal("0")
+    if Decimal(str(spent)) + amount > user_budget:
+        raise HTTPException(429, "This request exceeds the configured rolling 24-hour user generation budget.")
+    active = db.query(func.count(ProviderJobRecord.id)).filter(
+        ProviderJobRecord.owner_id == owner_id,
+        ProviderJobRecord.state.in_(["QUEUED", "VALIDATING", "RUNNING", "POST_PROCESSING"]),
+    ).scalar() or 0
+    if active >= max_active:
+        raise HTTPException(429, "The maximum number of active provider jobs has been reached.")
+
+    global_raw = __import__("os").getenv("AI_GLOBAL_DAILY_BUDGET_USD", "").strip()
+    if global_raw:
+        try:
+            global_budget = Decimal(global_raw)
+        except Exception:
+            raise HTTPException(503, "AI_GLOBAL_DAILY_BUDGET_USD must be a decimal amount.")
+        global_spent = db.query(func.coalesce(func.sum(ProviderJobRecord.estimated_cost), 0)).filter(
+            ProviderJobRecord.created_at >= cutoff,
+            ProviderJobRecord.cost_approved_at.isnot(None),
+        ).scalar() or Decimal("0")
+        if global_budget <= 0 or Decimal(str(global_spent)) + amount > global_budget:
+            raise HTTPException(429, "The configured global generation budget has been reached.")
+
+
 def _safe_result(row: ProviderJobRecord) -> dict[str, Any]:
     result = dict(row.result_json or {})
     result.pop("storage_key", None)
@@ -111,8 +153,9 @@ def _safe_result(row: ProviderJobRecord) -> dict[str, Any]:
 
 
 @router.post("/estimate")
-async def estimate_job(body: JobEstimateRequest, user: User = Depends(get_current_user),
+async def estimate_job(body: JobEstimateRequest, request: Request, user: User = Depends(get_current_user),
                        db: Session = Depends(get_auth_db)):
+    _rate_limit(request, "provider-job-estimate", limit=30, window=3600)
     capability, amount, details = await _estimate(body, user, db)
     return {
         "provider": body.provider,
@@ -128,6 +171,7 @@ async def estimate_job(body: JobEstimateRequest, user: User = Depends(get_curren
 async def create_job(body: JobCreateRequest, request: Request,
                      user: User = Depends(get_current_user), db: Session = Depends(get_auth_db)):
     require_csrf(request)
+    _rate_limit(request, "provider-job-create", limit=10, window=3600)
     if not body.confirm_cost:
         raise HTTPException(400, "Explicit cost confirmation is required.")
     project = _owned_project(body.project_id, user, db)
@@ -150,6 +194,7 @@ async def create_job(body: JobCreateRequest, request: Request,
                 raise HTTPException(409, "Idempotency key was already used for a different request.")
             return _safe_result(existing)
 
+    _check_budget(user.id, amount, db)
     job = ProviderJobRecord(
         owner_id=user.id,
         project_id=project.id,
