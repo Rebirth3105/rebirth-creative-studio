@@ -93,7 +93,7 @@ class TranscriptionWorkerTests(unittest.TestCase):
             task = TranscriptionJob(
                 owner_id=self.user_id, project_id=self.project_id, asset_id=self.asset_id,
                 transcript_id=transcript.id, operation="align", state="QUEUED",
-                idempotency_key="alignment-test-1", progress=0, result_json={},
+                idempotency_key="alignment-test-1", progress=0, result_json={"estimated_cost_usd": "0.10", "duration_seconds": 2.0},
             )
             db.add(task)
             db.commit()
