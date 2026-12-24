@@ -32,7 +32,7 @@ def _update_job(factory: Any, job_id: uuid.UUID, **changes: Any) -> bool:
         row = session.query(ProviderJobRecord).filter(
             ProviderJobRecord.id == job_id
         ).with_for_update().first()
-        if row is None or row.state in {"CANCELLED", "COMPLETED"}:
+        if row is None or row.state in {"CANCELLED", "COMPLETED", "FAILED"}:
             return False
         for key, value in changes.items():
             setattr(row, key, value)
@@ -72,8 +72,10 @@ def _complete_job(factory: Any, job_id: uuid.UUID, result: dict[str, Any] | None
                   provider_job_id: str | None = None) -> None:
     result_data = dict(result or {})
     with factory() as session:
-        row = session.get(ProviderJobRecord, job_id)
-        if row is None or row.state in {"CANCELLED", "COMPLETED"}:
+        row = session.query(ProviderJobRecord).filter(
+            ProviderJobRecord.id == job_id
+        ).with_for_update().first()
+        if row is None or row.state in {"CANCELLED", "COMPLETED", "FAILED"}:
             return
         storage_key = result_data.get("storage_key")
         if storage_key:
