@@ -16,6 +16,34 @@ class ProviderRegistryTests(unittest.TestCase):
         self.assertEqual(status["state"], "missing_credentials")
         self.assertFalse(status["available"])
 
+
+    def test_provider_specific_key_is_recognized_without_exposing_it(self):
+        class Adapter:
+            provider_id = "elevenlabs"
+            capabilities = frozenset({Capability.FULL_SONG})
+
+            async def health_check(self):
+                return None
+
+            async def submit(self, capability, payload):
+                return None
+
+            async def get_job(self, provider_job_id):
+                return None
+
+            async def cancel(self, provider_job_id):
+                return False
+
+        registry = ProviderRegistry(environ={
+            "AI_FULL_SONG_PROVIDER": "elevenlabs",
+            "ELEVENLABS_API_KEY": "do-not-expose-this",
+        })
+        registry.register(Adapter())
+        status = next(item for item in registry.status() if item["capability"] == "full_song_singing")
+        self.assertEqual(status["state"], "configured_unverified")
+        self.assertNotIn("do-not-expose-this", repr(status))
+        self.assertFalse(status["available"])
+
     def test_credentials_do_not_claim_provider_is_installed(self):
         registry = ProviderRegistry(environ={
             "AI_SINGING_PROVIDER": "vendor-x",
