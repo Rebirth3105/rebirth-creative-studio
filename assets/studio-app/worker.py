@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 from database import build_engine, session_factory
 from models import Asset, LyricsRevision, ProviderJob as ProviderJobRecord, UsageRecord, User
-from assets import CONSENT_PURPOSE, TRANSCRIPTION_PURPOSE, require_external_media_consent
+from assets import CONSENT_PURPOSE, require_external_media_consent
 from providers import Capability, JobState as AdapterJobState
 from provider_adapters import build_provider_registry
 
@@ -137,9 +137,8 @@ async def _submit_with_consent_lock(
     job_id: uuid.UUID, adapter: Any, capability: Capability,
     payload: dict[str, Any], factory: Any,
 ):
-    if capability not in {Capability.AUDIO_TO_VIDEO, Capability.TRANSCRIPTION}:
+    if capability != Capability.AUDIO_TO_VIDEO:
         return await adapter.submit(capability, payload)
-    purpose = TRANSCRIPTION_PURPOSE if capability == Capability.TRANSCRIPTION else CONSENT_PURPOSE
 
     # Hold the consent row lock only across the provider's initial submission.
     # A concurrent revoke waits for this transaction: if revoke wins first,
@@ -165,7 +164,7 @@ async def _submit_with_consent_lock(
             raise ExternalMediaConsentError("The audio source is not owned by this account and project.")
         try:
             require_external_media_consent(
-                session, owner, asset, job.provider, purpose, lock=True,
+                session, owner, asset, job.provider, CONSENT_PURPOSE, lock=True,
             )
         except HTTPException as exc:
             raise ExternalMediaConsentError(str(exc.detail)) from exc
@@ -288,40 +287,6 @@ def process_provider_job(job_id: str) -> str:
         payload["_owner_id"] = str(row.owner_id)
         payload["_project_id"] = str(row.project_id) if row.project_id else None
         payload["_estimated_cost"] = str(row.estimated_cost)
-        if capability == Capability.TRANSCRIPTION:
-            try:
-                source_id = uuid.UUID(str(payload.get("source_asset_id") or ""))
-            except ValueError:
-                row.state = "FAILED"
-                row.error_code = "source_asset_required"
-                row.error_message = "A valid private source audio asset is required."
-                session.commit()
-                return row.state
-            source = session.query(Asset).filter(
-                Asset.id == source_id, Asset.owner_id == row.owner_id,
-                Asset.project_id == row.project_id, Asset.status == "READY",
-            ).first()
-            if source is None or source.kind not in {"source_audio", "recording", "mix", "vocal", "instrumental", "stem"}:
-                row.state = "FAILED"
-                row.error_code = "source_asset_not_found"
-                row.error_message = "The source audio asset is not available in this project."
-                session.commit()
-                return row.state
-            payload["_source_storage_key"] = source.storage_key
-            payload["_source_audio_mime"] = source.mime_type
-            payload["_source_audio_filename"] = str((source.metadata_json or {}).get("file_name") or "source-audio")
-
-    if capability == Capability.TRANSCRIPTION:
-        try:
-            from storage import S3MediaStorage
-            source_bytes = S3MediaStorage().get_object_bytes(
-                payload.pop("_source_storage_key"), max_bytes=500 * 1024 * 1024
-            )
-            payload["_source_audio_bytes"] = source_bytes
-        except Exception:
-            _update_job(factory, parsed_id, state="FAILED", error_code="source_asset_unavailable",
-                        error_message="The verified private source audio could not be read for transcription.")
-            return "FAILED"
 
     registry = build_provider_registry()
     adapter = registry.get_adapter(provider_id)
