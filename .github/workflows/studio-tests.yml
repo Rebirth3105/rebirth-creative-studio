@@ -46,4 +46,8 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Record and inspect visualizer WebM in Chromium
         working-directory: assets/studio-app
-        run: node tests/browser_visualizer_smoke.cjs
+        run: |
+          for attempt in 1 2; do
+            echo "Visualizer recording verification attempt $attempt/2"
+            node tests/browser_visualizer_smoke.cjs
+          done
