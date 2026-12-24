@@ -15,7 +15,7 @@ REBIRTH CREATIVE STUDIO is an existing FastAPI/browser creative studio. The curr
 The draft feature branch adds production-oriented foundations while preserving the existing application:
 
 - Server-side adapters for OpenAI Responses structured lyrics, ElevenLabs Music instrumental/full-song generation, and Runway PixVerse V7 text-to-video.
-- Invite-only authentication with Argon2 passwords, revocable HttpOnly sessions, CSRF protection, and a My Projects sign-in panel.
+- Invite-only authentication with Argon2 passwords, revocable HttpOnly sessions, CSRF protection, and a My Projects sign-in panel with project version and provider job history.
 - PostgreSQL schema/migration, owner-filtered versioned project-manifest CRUD, local JSON import, and restore-as-new-version.
 - Authenticated provider-job estimate/submit/status/cancel APIs with server-side price calculation, explicit cost confirmation, rolling budgets, active-job limits, and idempotency.
 - Redis/RQ worker foundation, private S3-compatible storage, owner-protected generated-asset metadata and short-lived signed downloads.
