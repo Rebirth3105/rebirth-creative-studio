@@ -50,6 +50,8 @@ class TranscriptionContractTests(unittest.TestCase):
         paths = {route.path for route in router.routes}
         self.assertIn("/api/transcriptions", paths)
         self.assertIn("/api/transcriptions/{transcript_id}/align", paths)
+        self.assertIn("/api/transcriptions/jobs/{job_id}", paths)
+        self.assertIn("/api/transcriptions/jobs/{job_id}/cancel", paths)
 
 
 if __name__ == "__main__":
