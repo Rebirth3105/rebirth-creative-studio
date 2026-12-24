@@ -51,7 +51,7 @@ def estimate_job_cost(provider_id: str, capability: Capability,
     if provider_id == "runway" and capability == Capability.IMAGE_TO_VIDEO:
         # The signed source-image URL is injected by the worker only after
         # exact, current image-to-video consent is rechecked.
-        request = build_runway_image_request(payload)
+        request = build_runway_image_request({**payload, "_source_image_url": "https://estimate.invalid/source-image"})
         credits, base = estimate_runway_image_cost(request["duration"])
         return base.quantize(Decimal("0.0001")), {
             "model": request["model"], "credits": credits,
