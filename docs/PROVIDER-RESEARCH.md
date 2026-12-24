@@ -43,6 +43,12 @@ This is an initial architecture-selection review, not a claim that any provider 
 - The adapter checks the user's stored cost approval against its local estimate before submitting. It stores the task ID, polls no more frequently than the worker's five-second minimum, uses only provider-reported progress, downloads the completed MP4 from an allowlisted HTTPS host, and stores it in private S3.
 - Runway cancellation does not guarantee that running compute stops or that credits are refunded. Image-to-video and audio-to-video are not implemented by this adapter.
 
+### OpenAI Responses API for lyrics
+- The branch implements `OpenAIResponsesLyricsAdapter` using `POST /v1/responses` and strict JSON Schema Structured Outputs.
+- It requests complete sections (intro, two verses, pre-chorus, chorus, bridge, outro) plus optional harmonies/ad-libs, tempo, key, and production notes. Application validation rejects missing required sections or empty lyrics.
+- The model is explicitly configured through `OPENAI_LYRICS_MODEL`; no model ID is hard-coded. API billing is separate from ChatGPT subscriptions. The worker requires a stored cost estimate and approval timestamp before execution.
+- The output is saved to the job result and, when a project is attached, a versioned `LyricsRevision`. No real API call has been made because credentials, model selection, and cost approval are not configured.
+
 ## Implemented adapter boundary
 
 The branch now contains `adapters/elevenlabs_music.py` and `adapters/runway_video.py`. ElevenLabs calls the official `POST /v1/music` endpoint, uses `music_v2_5` composition plans for lyric-led full songs, forces instrumental mode for instrumental requests, validates section durations and singing directions, and writes returned audio to private S3. Runway calls the official text-to-video endpoint, persists the asynchronous task ID, polls provider status, and stores completed MP4 output in private S3. The worker refuses provider execution unless an estimated cost and explicit approval timestamp are stored. The ElevenLabs adapter does not support isolated vocal-only generation; that capability remains unavailable. No paid generation request has been sent from this environment because no credentials or cost approval were provided.
