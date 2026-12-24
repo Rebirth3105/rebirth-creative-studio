@@ -129,11 +129,17 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     assert(rms > 100, `Recorded audio is effectively silent (RMS: ${rms.toFixed(2)})`);
     assert(peak < 32760, `Recorded audio is clipping (peak: ${peak})`);
     assert(audioDuration >= 1.0 && audioDuration <= 3.5, `Unexpected decoded audio duration: ${audioDuration}`);
+    const frameTimesRaw = execFileSync('ffprobe', [
+      '-v', 'error', '-select_streams', 'v:0', '-show_frames',
+      '-show_entries', 'frame=best_effort_timestamp_time', '-of', 'csv=p=0', output
+    ], { encoding: 'utf8' });
+    const frameTimes = frameTimesRaw.split(/\\r?\\n/).map(value => Number(value.trim())).filter(Number.isFinite);
+    assert(frameTimes.length > 1, 'Recorded video contains too few timestamped frames');
     const [fpsNumerator, fpsDenominator] = String(videoStream.r_frame_rate || '30/1').split('/').map(Number);
     const fps = fpsDenominator ? fpsNumerator / fpsDenominator : 30;
-    const videoFrames = Number(videoStream.nb_read_frames);
-    assert(Number.isFinite(videoFrames) && videoFrames > 0, 'Recorded video contains no decodable frames');
-    const videoDuration = videoFrames / (fps || 30);
+    // nb_read_frames/fps can undercount live WebM fragments when ffprobe
+    // encounters packet boundaries. Use decoded presentation timestamps.
+    const videoDuration = frameTimes[frameTimes.length - 1] - frameTimes[0] + 1 / (fps || 30);
     assert(Math.abs(videoDuration - audioDuration) <= 0.75,
       `Audio/video duration drift exceeds tolerance (audio ${audioDuration.toFixed(2)}s, video ${videoDuration.toFixed(2)}s)`);
 
