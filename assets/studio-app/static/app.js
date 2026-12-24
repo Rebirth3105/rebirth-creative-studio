@@ -628,9 +628,11 @@ async function refreshAccount(){
         const user=await studioApi('/api/auth/me');
         status.textContent='Signed in as '+user.email;
         await loadCloudProjects();
+        await loadProviderJobs();
     }catch(error){
         status.textContent='Not signed in. Cloud projects require an account.';
         $('cloudProjects').textContent='Sign in to view private cloud projects.';
+        $('cloudJobs').textContent='Sign in to view provider jobs.';
     }
 }
 
@@ -796,6 +798,7 @@ $('accountLogout').onclick=async()=>{
         await studioApi('/api/auth/logout',{method:'POST'});
         $('accountStatus').textContent='Signed out.';
         $('cloudProjects').textContent='Sign in to view private cloud projects.';
+        $('cloudJobs').textContent='Sign in to view provider jobs.';
     }catch(error){
         $('accountStatus').textContent='Sign out failed: '+error.message;
     }
@@ -835,6 +838,309 @@ $('restoreLocalBackup').onclick=()=>{
 refreshAccount();
 
 let lastGeneratedAudioAssetId=null;
+
+async function loadProviderJobs(){
+    const container=$('cloudJobs');
+    if(!container)return;
+    try{
+        const data=await studioApi('/api/jobs');
+        container.replaceChildren();
+        const jobs=data.jobs||[];
+        if(!jobs.length){container.textContent='No provider jobs yet.';return;}
+        for(const item of jobs){
+            const row=document.createElement('div');
+            row.className='cloud-project-row';
+            const details=document.createElement('span');
+            const cost=item.estimated_cost_usd?' · let activeAILyricsJobId=null;
+let activeMusicJobId=null;
+let activeTextVideoJobId=null;
+
+function updateGeneratedAudioButton(){
+    const assets=(project&&project.generatedAssets)||[];
+    lastGeneratedAudioAssetId=assets.filter(x=>x.kind==='generated_audio').map(x=>x.id).pop()||null;
+    $('openGeneratedAudioEditor').hidden=!lastGeneratedAudioAssetId;
+}
+
+async function openGeneratedAudioInEditor(){
+    const id=lastGeneratedAudioAssetId||(project.generatedAssets||[]).filter(x=>x.kind==='generated_audio').map(x=>x.id).pop();
+    if(!id){alert('No generated audio asset is available in this project.');return;}
+    try{
+        const signed=await studioApi('/api/assets/'+encodeURIComponent(id)+'/download');
+        const response=await fetch(signed.url);
+        if(!response.ok)throw Error('Could not retrieve the generated audio asset.');
+        const blob=await response.blob();
+        const metadataUrl=URL.createObjectURL(blob);
+        const duration=await new Promise(resolve=>{
+            const audio=new Audio();
+            audio.preload='metadata';
+            audio.onloadedmetadata=()=>resolve(Number.isFinite(audio.duration)?audio.duration:0);
+            audio.onerror=()=>resolve(0);
+            audio.src=metadataUrl;
+        });
+        URL.revokeObjectURL(metadataUrl);
+        const extension=(blob.type||'').includes('wav')?'wav':'mp3';
+        const file=new File([blob],'generated-song-'+Date.now()+'.'+extension,{type:blob.type||'audio/mpeg'});
+        const url=URL.createObjectURL(blob);
+        project.cloudManifestOnly=false;
+        audioItems.push({name:file.name,url,file,duration});
+        renderTracks();
+        persist();
+        const nav=document.querySelector('.nav[data-view="audio"]');
+        if(nav)nav.click();
+        setStatus('saveState','Generated audio opened in Audio Editor; original cloud asset remains unchanged');
+    }catch(error){
+        $('musicJobStatus').textContent='Could not open generated audio in the editor: '+error.message;
+    }
+}
+$('openGeneratedAudioEditor').onclick=openGeneratedAudioInEditor;
+updateGeneratedAudioButton();
+
+async function generateAILyrics(){
+    const button=$('generateAILyrics'),status=$('aiLyricsStatus');
+    button.disabled=true;
+    try{
+        const saved=await saveCloudProject();
+        if(!saved||!project.cloudId)throw Error('Sign in and save this project to the cloud before AI generation.');
+        const request={
+            project_id:project.cloudId,
+            provider:'openai',
+            capability:'lyrics',
+            payload:{
+                idea:$('lyricTheme').value,
+                genre:$('lyricGenre').value,
+                language:$('lyricLanguage').value,
+                mood:'uplifting',
+                vocal_direction:'melodic sung lead vocal, expressive phrasing, clear intelligible lyrics',
+                tempo_bpm:100,
+                key:'artist choice'
+            }
+        };
+        status.textContent='Checking OpenAI provider health and calculating the current estimate…';
+        const estimate=await studioApi('/api/jobs/estimate',{method:'POST',body:JSON.stringify(request)});
+        const approved=confirm('Generate real AI lyrics using '+estimate.provider+'?\nEstimated cost: $'+estimate.estimated_cost_usd+' USD\nModel: '+(estimate.details.model||'configured model')+'\nThis estimate includes the configured safety margin.');
+        if(!approved){status.textContent='Cancelled before submission. No provider job was created.';return;}
+        const key=(window.crypto&&window.crypto.randomUUID)?window.crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(16).slice(2);
+        status.textContent='Submitting the confirmed AI lyrics job…';
+        const job=await studioApi('/api/jobs',{method:'POST',body:JSON.stringify({...request,confirm_cost:true,confirmed_cost_usd:estimate.estimated_cost_usd,idempotency_key:key})});
+        activeAILyricsJobId=job.id;
+        $('cancelAILyrics').disabled=false;
+        status.textContent='AI lyrics job '+job.id+' is '+job.state+'. Waiting for provider-reported updates…';
+        for(let attempt=0;attempt<1440;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,5000));
+            const current=await studioApi('/api/jobs/'+encodeURIComponent(job.id));
+            status.textContent='AI lyrics job state: '+current.state+'.';
+            if(current.state==='COMPLETED'){
+                const result=current.result||{};
+                if(!result.lyrics)throw Error('Provider job completed without a validated lyrics result.');
+                $('lyricsText').value=result.lyrics;
+                $('songTitle').value=result.title||$('songTitle').value;
+                persist();
+                const cloudSaved=await saveCloudProject();
+                status.textContent=cloudSaved?'Real AI lyrics generated and saved as a project revision.':'Real AI lyrics generated; local copy remains, but cloud manifest update failed.';
+                setStatus('saveState',cloudSaved?'AI lyrics saved to cloud project':'AI lyrics saved locally');
+                return;
+            }
+            if(current.state==='FAILED'||current.state==='CANCELLED')throw Error(current.error_message||('Provider job ended with state '+current.state+'.'));
+        }
+        throw Error('Status polling reached the two-hour limit. The durable job remains available in cloud job history.');
+    }catch(error){status.textContent='AI lyrics unavailable: '+error.message;}
+    finally{activeAILyricsJobId=null;$('cancelAILyrics').disabled=true;button.disabled=false;}
+}
+$('generateAILyrics').onclick=generateAILyrics;
+$('cancelAILyrics').onclick=async()=>{
+    if(!activeAILyricsJobId)return;
+    try{
+        const result=await studioApi('/api/jobs/'+encodeURIComponent(activeAILyricsJobId)+'/cancel',{method:'POST'});
+        $('aiLyricsStatus').textContent='Cancellation state: '+result.state+'.';
+    }catch(error){$('aiLyricsStatus').textContent='Cancellation not confirmed: '+error.message;}
+};
+
+function buildFullSongCompositionPlan(){
+    const lyrics=String($('lyricsText').value||'').trim();
+    if(!lyrics)throw Error('Add complete lyrics to the editor before generating a sung full song.');
+    const heading=/\[(intro|verse\s*1|pre-chorus|chorus|verse\s*2|bridge|outro)\]/ig;
+    const matches=[...lyrics.matchAll(heading)];
+    const durationBySection={intro:15000,'verse 1':30000,'pre-chorus':15000,chorus:30000,'verse 2':30000,bridge:30000,outro:15000};
+    const styles=[$('lyricGenre').value,'melodic singing','expressive lead vocals','clear intelligible lyrics','natural phrasing'];
+    const chunks=[];
+    if(!matches.length){
+        chunks.push({text:lyrics,duration_ms:120000,positive_styles:styles,negative_styles:['spoken voiceover','speech synthesis']});
+    }else{
+        for(let index=0;index<matches.length;index++){
+            const match=matches[index],start=match.index+match[0].length;
+            const end=index+1<matches.length?matches[index+1].index:lyrics.length;
+            const sectionText=lyrics.slice(start,end).trim();
+            if(!sectionText)continue;
+            const section=match[1].toLowerCase().replace(/\s+/g,' ');
+            chunks.push({text:sectionText,duration_ms:durationBySection[section]||30000,positive_styles:styles,negative_styles:['spoken voiceover','speech synthesis']});
+        }
+    }
+    if(!chunks.length)throw Error('Lyrics need non-empty sections before full-song generation.');
+    return {
+        positive_global_styles:[$('lyricGenre').value,'coherent song arrangement','melodic vocal performance'],
+        negative_global_styles:['spoken narration','text to speech'],
+        chunks
+    };
+}
+
+async function runMusicGeneration(capability){
+    const instrumental=capability==='instrumental';
+    const button=$(instrumental?'generateInstrumental':'generateFullSong');
+    const other=$(instrumental?'generateFullSong':'generateInstrumental');
+    const status=$('musicJobStatus');
+    button.disabled=true;other.disabled=true;
+    try{
+        const saved=await saveCloudProject();
+        if(!saved||!project.cloudId)throw Error('Sign in and save this project to the cloud before music generation.');
+        const payload=instrumental
+            ?{prompt:String($('instrumentalPrompt').value||'').trim(),music_length_ms:Number($('instrumentalDuration').value),model_id:'music_v2_5'}
+            :{composition_plan:buildFullSongCompositionPlan(),model_id:'music_v2_5'};
+        if(instrumental&&!payload.prompt)throw Error('Enter an instrumental production prompt first.');
+        const request={project_id:project.cloudId,provider:'elevenlabs',capability,payload};
+        status.textContent='Checking ElevenLabs Music availability and calculating the configured plan estimate…';
+        const estimate=await studioApi('/api/jobs/estimate',{method:'POST',body:JSON.stringify(request)});
+        const approved=confirm('Generate '+(instrumental?'an instrumental':'a complete mixed song with sung vocals')+'?\nEstimated cost: $'+estimate.estimated_cost_usd+' USD\nDuration: '+estimate.details.duration_seconds+' seconds\nModel: '+estimate.details.model+'\nContinue?');
+        if(!approved){status.textContent='Cancelled before submission. No provider job was created.';return;}
+        const key=(window.crypto&&window.crypto.randomUUID)?window.crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(16).slice(2);
+        const job=await studioApi('/api/jobs',{method:'POST',body:JSON.stringify({...request,confirm_cost:true,confirmed_cost_usd:estimate.estimated_cost_usd,idempotency_key:key})});
+        activeMusicJobId=job.id;
+        $('cancelMusicJob').disabled=false;
+        status.textContent='ElevenLabs Music job '+job.id+' is '+job.state+'. Waiting for provider result…';
+        for(let attempt=0;attempt<1440;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,5000));
+            const current=await studioApi('/api/jobs/'+encodeURIComponent(job.id));
+            status.textContent='ElevenLabs Music job state: '+current.state+'.';
+            if(current.state==='COMPLETED'){
+                if(!current.result_asset_id)throw Error('Provider completed without a persisted audio asset.');
+                const download=await studioApi('/api/assets/'+encodeURIComponent(current.result_asset_id)+'/download');
+                $('generatedAudioPreview').src=download.url;
+                $('generatedAudioPreview').load();
+                $('generatedAudioDownload').href=download.url;
+                $('generatedAudioDownload').hidden=false;
+                $('generatedAudioDownload').textContent='Download generated audio (link expires in five minutes)';
+                project.generatedAssets=project.generatedAssets||[];
+                project.generatedAssets.push({id:current.result_asset_id,kind:'generated_audio',provider:'elevenlabs',capability});
+                updateGeneratedAudioButton();
+                persist();
+                const cloudSaved=await saveCloudProject();
+                status.textContent=instrumental
+                    ?(cloudSaved?'Real instrumental audio is ready for playback and download.':'Instrumental generated; local project manifest could not be updated.')
+                    :(cloudSaved?'Real full-song audio with sung vocals is ready. This is a mixed song, not separate stems.':'Full song generated; local project manifest could not be updated.');
+                return;
+            }
+            if(current.state==='FAILED'||current.state==='CANCELLED')throw Error(current.error_message||('Provider job ended with state '+current.state+'.'));
+        }
+        throw Error('Status polling reached the two-hour limit. The durable job remains available in cloud job history.');
+    }catch(error){status.textContent='Music generation unavailable: '+error.message;}
+    finally{activeMusicJobId=null;$('cancelMusicJob').disabled=true;button.disabled=false;other.disabled=false;}
+}
+$('generateInstrumental').onclick=()=>runMusicGeneration('instrumental');
+$('generateFullSong').onclick=()=>runMusicGeneration('full_song');
+$('cancelMusicJob').onclick=async()=>{
+    if(!activeMusicJobId)return;
+    try{
+        const result=await studioApi('/api/jobs/'+encodeURIComponent(activeMusicJobId)+'/cancel',{method:'POST'});
+        $('musicJobStatus').textContent='Cancellation state: '+result.state+'.';
+    }catch(error){$('musicJobStatus').textContent='This provider call may not be interruptible after submission: '+error.message;}
+};
+
+async function generateTextVideo(){
+    const button=$('generateTextVideo'),status=$('textVideoStatus');
+    button.disabled=true;$('generatedVideoDownload').hidden=true;
+    try{
+        if(!String($('textVideoPrompt').value||'').trim())throw Error('Enter a scene prompt first.');
+        const saved=await saveCloudProject();
+        if(!saved||!project.cloudId)throw Error('Sign in and save this project to the cloud before video generation.');
+        const request={
+            project_id:project.cloudId,provider:'runway',capability:'text_to_video',
+            payload:{
+                promptText:$('textVideoPrompt').value.trim(),
+                duration:Number($('textVideoDuration').value),
+                resolution:$('textVideoResolution').value,
+                ratio:$('textVideoRatio').value
+            }
+        };
+        status.textContent='Checking Runway availability and calculating the current credit estimate…';
+        const estimate=await studioApi('/api/jobs/estimate',{method:'POST',body:JSON.stringify(request)});
+        const approved=confirm('Generate real Runway video?\nEstimated cost: $'+estimate.estimated_cost_usd+' USD ('+(estimate.details.credits||'')+' credits)\nDuration: '+estimate.details.duration_seconds+' seconds\nResolution: '+estimate.details.resolution+'\nContinue?');
+        if(!approved){status.textContent='Cancelled before submission. No provider job was created.';return;}
+        const key=(window.crypto&&window.crypto.randomUUID)?window.crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(16).slice(2);
+        const job=await studioApi('/api/jobs',{method:'POST',body:JSON.stringify({...request,confirm_cost:true,confirmed_cost_usd:estimate.estimated_cost_usd,idempotency_key:key})});
+        activeTextVideoJobId=job.id;
+        $('cancelTextVideo').disabled=false;
+        status.textContent='Runway job '+job.id+' is '+job.state+'. Waiting for provider-reported task status…';
+        for(let attempt=0;attempt<1440;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,5000));
+            const current=await studioApi('/api/jobs/'+encodeURIComponent(job.id));
+            status.textContent='Runway video job state: '+current.state+'.';
+            if(current.state==='COMPLETED'){
+                if(!current.result_asset_id)throw Error('Video completed without a persisted asset record.');
+                const download=await studioApi('/api/assets/'+encodeURIComponent(current.result_asset_id)+'/download');
+                $('generatedVideoPreview').src=download.url;
+                $('generatedVideoPreview').load();
+                $('generatedVideoDownload').href=download.url;
+                $('generatedVideoDownload').hidden=false;
+                $('generatedVideoDownload').textContent='Download generated MP4 (link expires in five minutes)';
+                project.generatedAssets=project.generatedAssets||[];
+                project.generatedAssets.push({id:current.result_asset_id,kind:'generated_video',provider:'runway',capability:'text_to_video'});
+                persist();
+                const cloudSaved=await saveCloudProject();
+                status.textContent=cloudSaved?'Runway returned a video asset. Preview and short-lived download link are ready.':'Video generated; local project manifest could not be updated.';
+                return;
+            }
+            if(current.state==='FAILED'||current.state==='CANCELLED')throw Error(current.error_message||('Provider job ended with state '+current.state+'.'));
+        }
+        throw Error('Status polling reached the two-hour limit. The durable job remains available in cloud job history.');
+    }catch(error){status.textContent='Text-to-video unavailable: '+error.message;}
+    finally{activeTextVideoJobId=null;$('cancelTextVideo').disabled=true;button.disabled=false;}
+}
+$('generateTextVideo').onclick=generateTextVideo;
+$('cancelTextVideo').onclick=async()=>{
+    if(!activeTextVideoJobId)return;
+    try{
+        const result=await studioApi('/api/jobs/'+encodeURIComponent(activeTextVideoJobId)+'/cancel',{method:'POST'});
+        $('textVideoStatus').textContent='Cancellation state: '+result.state+'.';
+    }catch(error){$('textVideoStatus').textContent='Cancellation not confirmed: '+error.message;}
+};
++item.estimated_cost_usd:'';
+            details.textContent=item.provider+' · '+item.capability+' · '+item.state+cost;
+            row.append(details);
+            if(item.error_message){
+                const error=document.createElement('small');
+                error.textContent=item.error_message;
+                error.className='job-error';
+                row.append(error);
+            }
+            if(item.result_asset_id){
+                const download=document.createElement('button');
+                download.textContent='Download asset';
+                download.onclick=async()=>{
+                    try{
+                        const signed=await studioApi('/api/assets/'+encodeURIComponent(item.result_asset_id)+'/download');
+                        window.open(signed.url,'_blank','noopener');
+                    }catch(error){$('accountStatus').textContent='Asset download failed: '+error.message;}
+                };
+                row.append(download);
+            }
+            if(item.state==='QUEUED'||(item.state==='RUNNING'&&item.provider==='runway')){
+                const cancel=document.createElement('button');
+                cancel.textContent='Cancel';
+                cancel.onclick=async()=>{
+                    try{
+                        await studioApi('/api/jobs/'+encodeURIComponent(item.id)+'/cancel',{method:'POST'});
+                        await loadProviderJobs();
+                    }catch(error){$('accountStatus').textContent='Job cancellation failed: '+error.message;}
+                };
+                row.append(cancel);
+            }
+            container.append(row);
+        }
+    }catch(error){
+        container.textContent=error.message;
+    }
+}
+$('refreshCloudJobs').onclick=loadProviderJobs;
+
 let activeAILyricsJobId=null;
 let activeMusicJobId=null;
 let activeTextVideoJobId=null;
