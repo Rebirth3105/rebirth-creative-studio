@@ -127,6 +127,7 @@ class ExternalMediaConsentRequest(BaseModel):
 
 def require_external_media_consent(
     db: Session, user: User, asset: Asset, provider: str, purpose: str,
+    *, lock: bool = False,
 ) -> ConsentRecord:
     """Enforce exact asset/provider/purpose consent immediately before submission."""
     if asset.owner_id != user.id or asset.status != "READY" or not asset.kind in {"source_audio", "recording", "mix", "vocal", "instrumental", "stem"}:
@@ -134,7 +135,7 @@ def require_external_media_consent(
     if purpose != CONSENT_PURPOSE:
         raise HTTPException(422, "Unsupported external-media processing purpose.")
     policy = _consent_disclosure(provider)
-    record = db.query(ConsentRecord).filter(
+    query = db.query(ConsentRecord).filter(
         ConsentRecord.owner_id == user.id,
         ConsentRecord.asset_id == asset.id,
         ConsentRecord.provider == provider,
@@ -143,7 +144,10 @@ def require_external_media_consent(
         ConsentRecord.consent_text_sha256 == policy["consent_text_sha256"],
         ConsentRecord.rights_confirmed.is_(True),
         ConsentRecord.revoked_at.is_(None),
-    ).order_by(ConsentRecord.granted_at.desc()).first()
+    ).order_by(ConsentRecord.granted_at.desc())
+    if lock:
+        query = query.with_for_update()
+    record = query.first()
     if record is None:
         raise HTTPException(403, "Explicit, current consent for this exact audio asset, provider, and purpose is required.")
     return record
