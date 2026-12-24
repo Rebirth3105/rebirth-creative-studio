@@ -26,3 +26,13 @@
 .transcript-word.active-word{border-color:var(--green);background:#16352d}
 .transcript-word.active-word .transcript-word-seek{color:var(--green);font-weight:800}
 @media(max-width:700px){.audio-timeline-track{grid-template-columns:1fr auto auto}.audio-clip-lane{grid-column:1/-1;width:100%!important}.timeline-playhead{top:56px}}
+
+/* Per-track mixer strip */
+.track-mix-controls{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:190px}
+.track-mix-controls label{font-size:10px;color:var(--muted)}
+.track-mix-controls input[type=range]{width:76px;min-width:55px;accent-color:var(--purple)}
+.track-mix-controls output{min-width:27px;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums}
+.mix-toggle{padding:5px 8px;font-size:10px;min-width:42px}
+.mix-toggle.selected{border-color:var(--green);background:#153b32;color:var(--green)}
+.audio-timeline-track{grid-template-columns:minmax(100px,1fr) auto 76px minmax(90px,1.2fr) minmax(190px,2fr) auto auto;align-items:center}
+@media(max-width:900px){.audio-timeline-track{grid-template-columns:minmax(90px,1fr) auto 76px auto}.track-mix-controls{grid-column:1/-1}.audio-clip-lane{grid-column:1/-1;width:100%!important}}
