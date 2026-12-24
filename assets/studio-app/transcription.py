@@ -46,12 +46,13 @@ def _valid_audio_signature(content_type: str, audio: bytes) -> bool:
     return bool(validator and validator(audio[:512]))
 
 
-def _api_key() -> str:
-    provider = os.getenv("AI_TRANSCRIPTION_PROVIDER", "elevenlabs").strip().lower()
+def _api_key(operation: str = "transcription") -> str:
+    alignment = operation == "alignment"
+    provider = os.getenv("AI_ALIGNMENT_PROVIDER" if alignment else "AI_TRANSCRIPTION_PROVIDER", "elevenlabs").strip().lower()
     if provider != "elevenlabs":
         return ""
-    return (os.getenv("AI_TRANSCRIPTION_API_KEY", "").strip()
-            or os.getenv("ELEVENLABS_API_KEY", "").strip())
+    key_name = "AI_ALIGNMENT_API_KEY" if alignment else "AI_TRANSCRIPTION_API_KEY"
+    return os.getenv(key_name, "").strip() or os.getenv("ELEVENLABS_API_KEY", "").strip()
 
 
 def _owned_project(project_id: str, user: User, db: Session) -> Project:
@@ -118,7 +119,7 @@ def _validate_words(words: Any, duration_limit: float | None = None) -> list[dic
 
 async def _provider_post(path: str, *, data: dict[str, str], audio: bytes,
                          filename: str, content_type: str) -> dict[str, Any]:
-    key = _api_key()
+    key = _api_key("alignment" if path == "/forced-alignment" else "transcription")
     if not key:
         raise HTTPException(503, "Speech provider credentials are not configured.")
     try:
@@ -371,6 +372,8 @@ async def align_transcript(transcript_id: str, request: Request,
     row = _owned_transcript(transcript_id, user, db)
     if not row.text.strip():
         raise HTTPException(422, "Add transcript text before alignment.")
+    if not _api_key("alignment"):
+        raise HTTPException(503, "Forced-alignment provider credentials are not configured.")
     asset = db.query(Asset).filter(
         Asset.id == row.asset_id, Asset.owner_id == user.id, Asset.status == "READY"
     ).first()
