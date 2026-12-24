@@ -66,6 +66,7 @@ class AuthenticationRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(registered.status_code, 200, registered.text)
         self.assertNotIn("password", registered.json())
         self.assertIn("rebirth_session", self.client.cookies)
+        csrf = self.client.cookies.get("rebirth_csrf")
 
         me = await self.client.get("/api/auth/me")
         self.assertEqual(me.status_code, 200)
