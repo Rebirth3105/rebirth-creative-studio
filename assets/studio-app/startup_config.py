@@ -22,6 +22,10 @@ def validate_startup_configuration(env: Mapping[str, str] | None = None) -> list
         raise ValueError("REGISTRATION_INVITE_CODE must contain at least 24 characters.")
 
     base_url = values.get("APP_BASE_URL", "").strip()
+    if values.get("ENVIRONMENT", "").lower() == "production" and not base_url:
+        raise ValueError("APP_BASE_URL must be configured in production.")
+    if not base_url:
+        warnings.append("APP_BASE_URL is not configured; secure session cookies require the deployed HTTPS base URL.")
     if base_url:
         parsed = urlparse(base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
