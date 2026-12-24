@@ -39,10 +39,23 @@ def upgrade() -> None:
         sa.Column("owner_id", sa.Uuid(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
         sa.Column("title", sa.String(240), nullable=False, server_default="Untitled Project"),
         sa.Column("manifest", sa.JSON(), nullable=False),
+        sa.Column("version", sa.Integer(), nullable=False, server_default="1"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )
     op.create_index("ix_projects_owner_updated", "projects", ["owner_id", "updated_at"])
+    op.create_table(
+        "project_revisions",
+        sa.Column("id", sa.Uuid(), primary_key=True),
+        sa.Column("project_id", sa.Uuid(), sa.ForeignKey("projects.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("owner_id", sa.Uuid(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("version", sa.Integer(), nullable=False),
+        sa.Column("title", sa.String(240), nullable=False),
+        sa.Column("manifest", sa.JSON(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.UniqueConstraint("project_id", "version", name="uq_project_revision_version"),
+    )
+    op.create_index("ix_project_revisions_project_created", "project_revisions", ["project_id", "created_at"])
     op.create_table(
         "assets",
         sa.Column("id", sa.Uuid(), primary_key=True),
@@ -154,6 +167,8 @@ def downgrade() -> None:
     op.drop_index("ix_assets_owner_created", table_name="assets")
     op.drop_table("assets")
     op.drop_index("ix_projects_owner_updated", table_name="projects")
+    op.drop_index("ix_project_revisions_project_created", table_name="project_revisions")
+    op.drop_table("project_revisions")
     op.drop_table("projects")
     op.drop_index("ix_user_sessions_user_expires", table_name="user_sessions")
     op.drop_table("user_sessions")
