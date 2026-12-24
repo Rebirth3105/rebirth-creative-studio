@@ -161,3 +161,8 @@ The Audio Editor now exposes one shared project clock, per-track start offsets, 
 ## Audio mix peak normalization — implemented; Chromium artifact acceptance added
 
 The local multitrack WAV export now includes an explicit sample-peak normalization option (enabled by default) with −1, −3, and −6 dBFS targets. The export scans the rendered stereo mix, computes a single linked gain from the highest absolute sample across both channels, applies that gain during PCM16 encoding, and retains headroom at the selected sample-peak target. This is **not** LUFS loudness normalization, oversampled true-peak limiting, compression, EQ, or a full mastering chain; inter-sample peaks and perceived loudness are not guaranteed. The browser acceptance test checks that the default export reaches the expected −1 dBFS sample-peak range while preserving stereo 44.1 kHz PCM and non-silent decoded output.
+
+
+## Forced-alignment character timestamp validation hardening
+
+The alignment worker now validates character-level timestamps against the same server-probed source duration used for cost approval. It rejects non-finite or negative timestamps, end-before-start ranges, non-monotonic starts, implausibly long character spans, and timestamps beyond the source duration plus the existing two-second provider tolerance. Regression coverage now includes valid bounded characters, out-of-duration characters, non-monotonic ordering, and non-finite values. This prevents malformed provider character timing data from being persisted or used by downstream subtitle/editor features. This is contract/worker-level verification; live ElevenLabs acceptance remains pending.
