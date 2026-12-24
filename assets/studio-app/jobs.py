@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import func
+from sqlalchemy import func, text
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -90,6 +90,24 @@ async def _estimate(body: JobEstimateRequest, user: User, db: Session):
         raise HTTPException(409, str(exc))
     return capability, amount, details
 
+
+
+def _lock_submission_budget(owner_id: uuid.UUID, db: Session) -> None:
+    """Serialize quota reservations before checking and committing a new job.
+
+    PostgreSQL advisory locking protects the global budget from concurrent
+    submissions by different users. The owner row lock additionally serializes
+    that user's active-job and storage-quota reservations. SQLite test/dev
+    databases do not implement row/advisory locks; production uses PostgreSQL.
+    """
+    bind = db.get_bind()
+    if bind.dialect.name == "postgresql":
+        # Stable application-wide lock key; no user data is included.
+        db.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"),
+                   {"lock_key": 0x52454249525448})
+    owner = db.query(User.id).filter(User.id == owner_id).with_for_update().first()
+    if owner is None:
+        raise HTTPException(401, "Authenticated account no longer exists.")
 
 
 def _check_budget(owner_id: uuid.UUID, amount: Decimal, db: Session) -> None:
@@ -258,6 +276,7 @@ async def create_job(body: JobCreateRequest, request: Request,
 
     _ensure_media_storage(capability)
     storage_reservation = _storage_reservation(capability, body.payload)
+    _lock_submission_budget(user.id, db)
     _check_storage_quota(user.id, storage_reservation, db)
     _check_budget(user.id, amount, db)
     job = ProviderJobRecord(
