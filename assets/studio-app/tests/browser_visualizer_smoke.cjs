@@ -102,6 +102,7 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     assert(mixPcm.length > 100000, 'Mixdown decoded to too few PCM bytes');
     let mixPeak=0;for(let i=0;i+1<mixPcm.length;i+=2)mixPeak=Math.max(mixPeak,Math.abs(mixPcm.readInt16LE(i)));
     assert(mixPeak>100,'Rendered mixdown is silent');
+    assert(mixPeak>=28000&&mixPeak<=30000, `Default sample-peak normalization did not reach the −1 dBFS target: ${mixPeak}`);
 
     await page.evaluate(() => {
       activeTranscript = { words: [
