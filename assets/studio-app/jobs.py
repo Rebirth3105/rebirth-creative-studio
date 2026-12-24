@@ -259,6 +259,13 @@ async def create_job(body: JobCreateRequest, request: Request,
     confirmed = body.confirmed_cost_usd.quantize(Decimal("0.0001"))
     if confirmed != amount:
         raise HTTPException(409, "The confirmed estimate differs from the current server estimate. Request a new estimate.")
+    _ensure_media_storage(capability)
+    storage_reservation = _storage_reservation(capability, body.payload)
+    _lock_submission_budget(user.id, db)
+
+    # The idempotency lookup must happen after the submission lock. Otherwise
+    # two simultaneous requests can both miss the same key before either
+    # commits, causing a uniqueness failure instead of returning one job.
     if body.idempotency_key:
         existing = db.query(ProviderJobRecord).filter(
             ProviderJobRecord.owner_id == user.id,
@@ -274,9 +281,6 @@ async def create_job(body: JobCreateRequest, request: Request,
                 raise HTTPException(409, "Idempotency key was already used for a different request.")
             return _safe_result(existing)
 
-    _ensure_media_storage(capability)
-    storage_reservation = _storage_reservation(capability, body.payload)
-    _lock_submission_budget(user.id, db)
     _check_storage_quota(user.id, storage_reservation, db)
     _check_budget(user.id, amount, db)
     job = ProviderJobRecord(
