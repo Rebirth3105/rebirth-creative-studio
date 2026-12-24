@@ -149,6 +149,32 @@ class S3MediaStorage:
             "sha256": digest,
         }
 
+
+    def put_fileobj(
+        self, owner_id: str, project_id: str | None, kind: str,
+        content_type: str, body: Any, size_bytes: int, sha256: str,
+    ) -> dict[str, Any]:
+        extension = validate_upload(kind, content_type, size_bytes)
+        if not isinstance(sha256, str) or len(sha256) != 64:
+            raise ValueError("A SHA-256 content digest is required.")
+        key = make_object_key(owner_id, project_id, kind, extension)
+        body.seek(0)
+        self.client.put_object(
+            Bucket=self.config.bucket,
+            Key=key,
+            Body=body,
+            ContentType=content_type,
+            ServerSideEncryption="AES256",
+            Metadata={"sha256": sha256},
+        )
+        return {
+            "storage_key": key,
+            "kind": kind,
+            "mime_type": content_type,
+            "size_bytes": size_bytes,
+            "sha256": sha256,
+        }
+
     def create_download_url(self, key: str, expires_seconds: int = 300) -> str:
         self._validate_key(key)
         return self.client.generate_presigned_url(
