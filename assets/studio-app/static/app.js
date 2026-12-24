@@ -456,6 +456,13 @@ function updateProjectClock(){
     const scrubber=$('timelineScrubber');if(scrubber)scrubber.value=String(Math.min(time,projectDuration()));
     const output=$('timelineTime');if(output)output.textContent=fmt(time)+' / '+fmt(projectDuration());
     updateActiveTranscriptWord(time);
+    audioItems.forEach(item=>{
+        const start=Number(item.startOffset)||0,end=start+(Number(item.duration)||0);
+        if(time>=start&&time<end&&item.player.paused){
+            item.player.currentTime=Math.max(0,time-start);
+            item.player.play().catch(()=>{});
+        }else if((time<start||time>=end)&&!item.player.paused)item.player.pause();
+    });
     if(time>=projectDuration()){stopProjectPlayback();return;}
     projectPlayback.frame=requestAnimationFrame(updateProjectClock);
 }
