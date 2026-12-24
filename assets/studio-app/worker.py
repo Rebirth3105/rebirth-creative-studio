@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Any
 
 from database import build_engine, session_factory
-from models import Asset, ProviderJob as ProviderJobRecord, UsageRecord
+from models import Asset, LyricsRevision, ProviderJob as ProviderJobRecord, UsageRecord
 from providers import Capability, JobState as AdapterJobState
 from provider_adapters import build_provider_registry
 
@@ -71,7 +71,7 @@ def _complete_job(factory: Any, job_id: uuid.UUID, result: dict[str, Any] | None
     result_data = dict(result or {})
     with factory() as session:
         row = session.get(ProviderJobRecord, job_id)
-        if row is None or row.state == "CANCELLED":
+        if row is None or row.state in {"CANCELLED", "COMPLETED"}:
             return
         storage_key = result_data.get("storage_key")
         if storage_key:
@@ -93,6 +93,19 @@ def _complete_job(factory: Any, job_id: uuid.UUID, result: dict[str, Any] | None
             session.add(asset)
             session.flush()
             row.result_asset_id = asset.id
+        lyrics_text = str(result_data.get("lyrics") or "").strip()
+        if lyrics_text and row.project_id:
+            latest = session.query(LyricsRevision.revision_number).filter(
+                LyricsRevision.project_id == row.project_id
+            ).order_by(LyricsRevision.revision_number.desc()).first()
+            next_revision = (latest[0] if latest else 0) + 1
+            session.add(LyricsRevision(
+                owner_id=row.owner_id,
+                project_id=row.project_id,
+                revision_number=next_revision,
+                title=str(result_data.get("title") or "Untitled Song"),
+                lyrics=lyrics_text,
+            ))
         row.provider_job_id = provider_job_id
         row.state = "COMPLETED"
         row.progress = Decimal("100")
