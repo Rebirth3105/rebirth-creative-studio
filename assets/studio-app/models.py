@@ -106,6 +106,7 @@ class ProviderJob(Base):
     result_asset_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("assets.id", ondelete="SET NULL"))
     progress: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
     estimated_cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    cost_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     actual_cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
     error_code: Mapped[str | None] = mapped_column(String(100))
     error_message: Mapped[str | None] = mapped_column(Text)
