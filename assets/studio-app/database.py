@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from functools import lru_cache
 from collections.abc import Generator
 
 from sqlalchemy import Engine, create_engine
@@ -19,17 +20,22 @@ def normalize_database_url(value: str) -> str:
     return value
 
 
-def build_engine(database_url: str | None = None) -> Engine:
-    configured = database_url or os.getenv("DATABASE_URL")
-    if not configured:
-        raise RuntimeError("DATABASE_URL is not configured; persistent cloud projects are unavailable.")
+@lru_cache(maxsize=8)
+def _engine_for_url(normalized_url: str) -> Engine:
     return create_engine(
-        normalize_database_url(configured),
+        normalized_url,
         pool_pre_ping=True,
         pool_size=5,
         max_overflow=10,
         pool_recycle=1800,
     )
+
+
+def build_engine(database_url: str | None = None) -> Engine:
+    configured = database_url or os.getenv("DATABASE_URL")
+    if not configured:
+        raise RuntimeError("DATABASE_URL is not configured; persistent cloud projects are unavailable.")
+    return _engine_for_url(normalize_database_url(configured))
 
 
 def session_factory(engine: Engine) -> sessionmaker[Session]:
