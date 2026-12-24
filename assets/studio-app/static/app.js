@@ -489,7 +489,7 @@ async function startProjectPlayback(offset=0){
     for(const item of audioItems){
         const start=Number(item.startOffset)||0;
         if(projectPlayback.offset>=start&&projectPlayback.offset<start+(item.duration||0)){
-            item.player.currentTime=Math.min(Number(item.trimEnd??item.sourceDuration??item.duration),Number(item.trimStart)||0+Math.max(0,projectPlayback.offset-start));
+            item.player.currentTime=Math.min(Number(item.trimEnd??item.sourceDuration??item.duration),(Number(item.trimStart)||0)+Math.max(0,projectPlayback.offset-start));
             applyProjectTrackEnvelope(item,projectPlayback.offset);
             item.player.play().catch(()=>{});
         }else item.player.pause();
@@ -749,7 +749,7 @@ $('exportWav').onclick=async()=>{
             const source=offline.createBufferSource();source.buffer=buffer;
             const gain=offline.createGain();gain.gain.value=Math.max(0,Math.min(1.5,Number(item.gain??1)));
             const pan=offline.createStereoPanner();pan.pan.value=Math.max(-1,Math.min(1,Number(item.pan)||0));
-            source.connect(gain);gain.connect(pan);pan.connect(offline.destination);
+            source.connect(gain);
             const trimStart=Math.max(0,Math.min(buffer.duration,Number(item.trimStart)||0));
             const trimEnd=Math.max(trimStart,Math.min(buffer.duration,Number(item.trimEnd??buffer.duration)));
             const clipDuration=Math.min(trimEnd-trimStart,total-offset);
