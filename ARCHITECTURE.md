@@ -13,7 +13,7 @@
 
 ## Cloud project status
 
-The `/api/projects` routes now create, list, read, update, and import local JSON project manifests with strict owner_id filtering. The My Projects UI has invite-only sign-in, cloud manifest save/load, and retains the local JSON backup workflow. Import creates a new cloud record and never overwrites the local project. Only metadata and lyrics are persisted; audio/video bytes and browser object URLs are not uploaded. The project API requires a configured PostgreSQL database and authenticated session.
+The `/api/projects` routes now create, list, read, update, import local JSON manifests, list immutable versions, and restore a prior version as a new revision with strict owner_id filtering and optimistic concurrency. The My Projects UI has invite-only sign-in, cloud manifest save/load, and retains the local JSON backup workflow. Import creates a new cloud record and never overwrites the local project. Only metadata and lyrics are persisted; audio/video bytes and browser object URLs are not uploaded. The project API requires a configured PostgreSQL database and authenticated session.
 
 ## Authentication status
 
