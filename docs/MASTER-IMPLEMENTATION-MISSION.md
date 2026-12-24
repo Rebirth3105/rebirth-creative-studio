@@ -156,3 +156,8 @@ The existing dedicated transcription subsystem is retained as the single source 
 ## Multitrack audio editor — synchronized playback and local WAV mixdown
 
 The Audio Editor now exposes one shared project clock, per-track start offsets, gain, pan, mute and solo. Word-timed transcript tokens seek the same timeline and highlight during playback. The WAV export action now performs an actual browser-side `OfflineAudioContext` render of the audible project mix (rather than exporting only the first selected source): it applies track offsets, gain, pan, mute and solo, and emits stereo 44.1 kHz, 16-bit PCM WAV. Current guardrails: up to 16 tracks and a 3-minute project timeline per export, with a 256 MiB render-buffer ceiling. Chromium CI now checks the exported WAV's codec, channels, sample rate, duration and non-silent decoded PCM. This is a local mixdown, not yet a persistent server-side render job or a cloud-saved master artifact.
+
+
+## Audio mix peak normalization — implemented; Chromium artifact acceptance added
+
+The local multitrack WAV export now includes an explicit sample-peak normalization option (enabled by default) with −1, −3, and −6 dBFS targets. The export scans the rendered stereo mix, computes a single linked gain from the highest absolute sample across both channels, applies that gain during PCM16 encoding, and retains headroom at the selected sample-peak target. This is **not** LUFS loudness normalization, oversampled true-peak limiting, compression, EQ, or a full mastering chain; inter-sample peaks and perceived loudness are not guaranteed. The browser acceptance test checks that the default export reaches the expected −1 dBFS sample-peak range while preserving stereo 44.1 kHz PCM and non-silent decoded output.
