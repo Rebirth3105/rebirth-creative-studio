@@ -122,6 +122,7 @@ class AssetAccessTests(unittest.IsolatedAsyncioTestCase):
             "kind": "source_audio",
             "content_type": "audio/mpeg",
             "size_bytes": 512,
+            "rights_confirmed": True,
         }
         intent = await self.owner.post(
             "/api/assets/upload-intents",
@@ -157,7 +158,7 @@ class AssetAccessTests(unittest.IsolatedAsyncioTestCase):
         invalid = await self.owner.post(
             "/api/assets/upload-intents",
             headers={"X-CSRF-Token": csrf},
-            json={"project_id": self.project_id, "kind": "source_audio", "content_type": "application/x-msdownload", "size_bytes": 512},
+            json={"project_id": self.project_id, "kind": "source_audio", "content_type": "application/x-msdownload", "size_bytes": 512, "rights_confirmed": True},
         )
         self.assertEqual(invalid.status_code, 422)
 
@@ -168,6 +169,16 @@ class AssetAccessTests(unittest.IsolatedAsyncioTestCase):
             json={"project_id": self.project_id, "kind": "source_audio", "content_type": "audio/mpeg", "size_bytes": 512},
         )
         self.assertEqual(over_quota.status_code, 413)
+
+
+    async def test_private_upload_requires_server_enforced_rights_confirmation(self):
+        csrf = self.owner.cookies.get("rebirth_csrf")
+        response = await self.owner.post(
+            "/api/assets/upload-intents",
+            headers={"X-CSRF-Token": csrf},
+            json={"project_id": self.project_id, "kind": "source_audio", "content_type": "audio/mpeg", "size_bytes": 512, "rights_confirmed": False},
+        )
+        self.assertEqual(response.status_code, 400)
 
     async def test_asset_metadata_and_signed_download_are_owner_protected(self):
         metadata = await self.owner.get("/api/assets/" + self.asset_id)
