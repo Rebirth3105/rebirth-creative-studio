@@ -160,7 +160,7 @@ async def transcribe_audio(
     storage = S3MediaStorage()
     try:
         stored = storage.put_bytes(str(user.id), str(project.id), "speech_audio",
-                                   "audio/wav" if content_type == "audio/x-wav" else content_type,
+                                   "audio/mpeg" if content_type == "audio/mp3" else ("audio/wav" if content_type == "audio/x-wav" else content_type),
                                    audio)
     except RuntimeError:
         raise HTTPException(503, "Private media storage is not configured.")
