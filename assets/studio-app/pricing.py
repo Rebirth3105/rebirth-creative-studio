@@ -69,20 +69,6 @@ def estimate_job_cost(provider_id: str, capability: Capability,
             "pricing_basis": "Configured per-token model rates plus estimate margin",
         }
 
-    if provider_id == "elevenlabs" and capability == Capability.TRANSCRIPTION:
-        duration = payload.get("duration_seconds")
-        if not isinstance(duration, (int, float)) or not 0.1 <= float(duration) <= 54000:
-            raise ValueError("A source duration estimate between 0.1 seconds and 15 hours is required.")
-        rate = _decimal_env("ELEVENLABS_STT_COST_PER_MINUTE_USD")
-        base = Decimal(str(duration)) / Decimal("60") * rate
-        estimate = (base * margin).quantize(Decimal("0.0001"), rounding=ROUND_CEILING)
-        return estimate, {
-            "model": str(payload.get("model_id") or "scribe_v3"),
-            "duration_seconds": float(duration),
-            "timestamps_granularity": "word",
-            "pricing_basis": "Operator-configured effective Scribe rate per audio minute plus estimate margin; actual billing may differ.",
-        }
-
     if provider_id == "elevenlabs" and capability == Capability.SPEECH:
         text = str(payload.get("text") or "").strip()
         if not text or len(text) > 5000:
