@@ -43,6 +43,10 @@ class DatabaseSchemaTests(unittest.TestCase):
         self.assertIn("estimated_cost", UsageRecord.__table__.c)
         self.assertIn("actual_cost", UsageRecord.__table__.c)
 
+    def test_provider_jobs_require_a_cost_approval_timestamp(self):
+        from models import ProviderJob
+        self.assertIn("cost_approved_at", ProviderJob.__table__.c)
+
     def test_postgres_urls_are_normalized(self):
         self.assertEqual(
             normalize_database_url("postgres://user:pass@db.example/app"),
