@@ -60,9 +60,9 @@ def _serialize(row: Transcript) -> dict[str, Any]:
         "id": str(row.id), "project_id": str(row.project_id),
         "asset_id": str(row.asset_id), "provider": row.provider,
         "model": row.model, "language_code": row.language_code,
-        "language_probability": row.language_probability, "text": row.text,
+        "language_probability": float(row.language_probability) if row.language_probability is not None else None, "text": row.text,
         "words": row.words_json or [], "characters": row.characters_json or [],
-        "alignment_loss": row.alignment_loss, "aligned": bool(row.aligned_at),
+        "alignment_loss": float(row.alignment_loss) if row.alignment_loss is not None else None, "aligned": bool(row.aligned_at),
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }
