@@ -397,10 +397,22 @@ async def align_transcript(transcript_id: str, request: Request,
     ).order_by(ConsentRecord.granted_at.desc()).first()
     if consent is None:
         raise HTTPException(403, "Current explicit consent for ElevenLabs speech processing is required.")
+    key = (request.headers.get("Idempotency-Key") or str(uuid.uuid4())).strip()
+    if not key or len(key) > 140:
+        raise HTTPException(422, "A valid alignment idempotency key is required.")
+    key = "align-" + key
+    existing = db.query(TranscriptionJob).filter(
+        TranscriptionJob.owner_id == user.id,
+        TranscriptionJob.idempotency_key == key,
+    ).first()
+    if existing is not None:
+        if existing.transcript_id != row.id or existing.operation != "align":
+            raise HTTPException(409, "This idempotency key is already bound to another task.")
+        return _serialize_task(existing)
     task = TranscriptionJob(
         owner_id=user.id, project_id=row.project_id, asset_id=asset.id,
         transcript_id=row.id, operation="align", state="QUEUED",
-        idempotency_key="align-" + str(uuid.uuid4()), progress=0, result_json={},
+        idempotency_key=key, progress=0, result_json={},
     )
     db.add(task)
     db.commit()
