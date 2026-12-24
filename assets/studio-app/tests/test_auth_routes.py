@@ -52,6 +52,16 @@ class AuthenticationRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         return response.json()["csrf_token"]
 
+    async def test_email_parser_normalizes_and_rejects_adversarial_input(self):
+        from fastapi import HTTPException
+        from auth_routes import _email
+
+        self.assertEqual(_email("STUDIO@EXAMPLE.COM"), "studio@example.com")
+        with self.assertRaises(HTTPException):
+            _email("!" * 300)
+        with self.assertRaises(HTTPException):
+            _email("a" * 321 + "@example.com")
+
     async def test_invite_registration_login_me_and_revocation(self):
         csrf = await self._csrf()
         registered = await self.client.post(
