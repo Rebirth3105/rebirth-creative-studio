@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
-import re
 import secrets
 import threading
 import time
@@ -15,7 +14,8 @@ from functools import lru_cache
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, EmailStr, Field
+from email_validator import EmailNotValidError, validate_email
+from pydantic import BaseModel, Field
 from redis import Redis
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -107,11 +107,15 @@ def _rate_limit(request: Request, action: str, limit: int = 10, window: int = 60
 
 
 def _email(value: str) -> str:
-    normalized = value.strip().lower()
-    if len(normalized) > 320 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized):
+    # Bound input size before parsing, then use a maintained parser rather than
+    # a backtracking regex on attacker-controlled registration/login input.
+    if not isinstance(value, str) or len(value) > 320:
         raise HTTPException(422, "Enter a valid email address.")
-    return normalized
-
+    try:
+        parsed = validate_email(value.strip(), check_deliverability=False)
+    except EmailNotValidError:
+        raise HTTPException(422, "Enter a valid email address.")
+    return parsed.normalized.lower()
 
 def _new_session(user: User, db: Session, response: Response) -> None:
     token, session_id, digest, expires = issue_session_token(str(user.id))
