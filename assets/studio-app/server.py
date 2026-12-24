@@ -11,7 +11,8 @@ from provider_adapters import build_provider_registry
 from auth_routes import router as auth_router, get_current_user, require_csrf, _rate_limit
 from projects import router as projects_router
 from jobs import router as jobs_router
-from assets import router as assets_router\nfrom transcription import router as transcription_router
+from assets import router as assets_router
+from transcription import router as transcription_router
 from startup_config import validate_startup_configuration
 import tempfile
 import subprocess
@@ -21,6 +22,12 @@ import re
 ROOT = Path(__file__).parent
 
 app = FastAPI(title="REBIRTH Creative Studio")
+
+app.include_router(auth_router)
+app.include_router(projects_router)
+app.include_router(jobs_router)
+app.include_router(assets_router)
+app.include_router(transcription_router)
 allowed_origins = [origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "").split(",") if origin.strip()]
 if allowed_origins:
     app.add_middleware(
