@@ -28,7 +28,7 @@ EXTENSIONS = {
     "application/zip": "zip",
 }
 ALLOWED_KINDS = {
-    "source_audio", "recording", "instrumental", "vocal", "stem",
+    "source_audio", "recording", "instrumental", "vocal", "stem", "speech_audio",
     "mix", "source_video", "generated_video", "render", "thumbnail",
     "subtitle", "waveform", "project_manifest",
 }
