@@ -245,6 +245,87 @@ function renderTakes(){
     });
 }
 
+/* SPEECH-TO-TEXT AND WORD-LEVEL ALIGNMENT */
+let activeTranscript=null;
+function transcriptCsrf(){return csrfValue();}
+function downloadTranscriptFile(content,name,type){
+    const blob=new Blob([content],{type});const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url);
+}
+function transcriptTime(seconds){
+    const ms=Math.max(0,Math.round(Number(seconds||0)*1000));
+    const h=Math.floor(ms/3600000),m=Math.floor(ms%3600000/60000),s=Math.floor(ms%60000/1000),r=ms%1000;
+    return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0')+','+String(r).padStart(3,'0');
+}
+function renderTranscriptWords(words){
+    const el=$('transcriptWords');el.replaceChildren();el.className=words.length?'tracks':'tracks empty';
+    if(!words.length){el.textContent='Word-level timings will appear after successful alignment.';return;}
+    words.forEach((word,index)=>{
+        const row=document.createElement('div');row.className='track';
+        const label=document.createElement('span');label.className='track-name';label.textContent=word.text;
+        const time=document.createElement('small');time.textContent=Number(word.start).toFixed(3)+'s – '+Number(word.end).toFixed(3)+'s';
+        row.append(label,time);el.append(row);
+    });
+}
+function exportTranscript(kind){
+    if(!activeTranscript)return;
+    const words=activeTranscript.words||[];
+    if(!words.length){$('transcriptionStatus').textContent='Align this transcript before exporting timed subtitles.';return;}
+    const groups=[];let current=[];
+    for(const word of words){
+        current.push(word);
+        if(/[.!?]$/.test(word.text)||current.length>=12){groups.push(current);current=[];}
+    }
+    if(current.length)groups.push(current);
+    const lines=groups.map((group,i)=>{
+        const start=group[0].start,end=group[group.length-1].end,text=group.map(w=>w.text).join(' ');
+        return kind==='srt'?(i+1)+'\n'+transcriptTime(start)+' --> '+transcriptTime(end)+'\n'+text:'WEBVTT\n\n'+transcriptTime(start).replace(',', '.')+' --> '+transcriptTime(end).replace(',', '.')+'\n'+text;
+    });
+    downloadTranscriptFile(kind==='srt'?lines.join('\n\n')+'\n':lines.join('\n\n')+'\n','rebirth-transcript.'+kind,kind==='srt'?'application/x-subrip':'text/vtt');
+}
+$('runTranscription').onclick=async()=>{
+    const file=$('transcriptionAudio').files[0],status=$('transcriptionStatus'),button=$('runTranscription');
+    if(!file){status.textContent='Choose an audio file first.';return;}
+    if(!$('transcriptionRights').checked||!$('transcriptionProviderConsent').checked){status.textContent='Both rights confirmation and explicit ElevenLabs authorization are required.';return;}
+    try{
+        if(!await saveCloudProject()||!project.cloudId)throw Error('Sign in and save this project to private cloud storage first.');
+        button.disabled=true;status.textContent='Uploading audio and requesting real speech transcription…';
+        const form=new FormData();form.append('project_id',project.cloudId);form.append('provider_processing_authorized','true');form.append('rights_confirmed','true');form.append('file',file,file.name);
+        const response=await fetch('/api/transcriptions',{method:'POST',headers:{'X-CSRF-Token':await transcriptCsrf()},body:form,credentials:'same-origin'});
+        const data=await response.json().catch(()=>({}));
+        if(!response.ok)throw Error(data.detail||'Transcription failed ('+response.status+').');
+        activeTranscript=data;$('transcriptEditor').value=data.text;
+        $('saveTranscript').disabled=false;$('alignTranscript').disabled=false;
+        $('downloadTranscriptVtt').disabled=!(data.words||[]).length;$('downloadTranscriptSrt').disabled=!(data.words||[]).length;
+        renderTranscriptWords(data.words||[]);
+        status.textContent='Transcription completed and saved. '+(data.words||[]).length+' word timing records received. Language: '+(data.language_code||'not detected')+'.';
+    }catch(error){status.textContent='Transcription failed: '+error.message;}
+    finally{button.disabled=false;}
+};
+$('saveTranscript').onclick=async()=>{
+    if(!activeTranscript)return;
+    try{
+        const data=await studioApi('/api/transcriptions/'+encodeURIComponent(activeTranscript.id),{method:'PATCH',body:JSON.stringify({text:$('transcriptEditor').value})});
+        activeTranscript=data;$('transcriptWords').textContent='Transcript saved. Re-run forced alignment to refresh word timings.';
+        $('downloadTranscriptVtt').disabled=true;$('downloadTranscriptSrt').disabled=true;
+        $('transcriptionStatus').textContent='Transcript edits saved to the project database.';
+    }catch(error){$('transcriptionStatus').textContent='Could not save transcript: '+error.message;}
+};
+$('alignTranscript').onclick=async()=>{
+    if(!activeTranscript)return;
+    const button=$('alignTranscript');button.disabled=true;
+    try{
+        $('transcriptionStatus').textContent='Sending source audio and edited transcript for real forced alignment…';
+        const data=await studioApi('/api/transcriptions/'+encodeURIComponent(activeTranscript.id)+'/align',{method:'POST'});
+        activeTranscript=data;renderTranscriptWords(data.words||[]);
+        $('downloadTranscriptVtt').disabled=!(data.words||[]).length;$('downloadTranscriptSrt').disabled=!(data.words||[]).length;
+        $('transcriptionStatus').textContent='Forced alignment completed and saved. '+data.words.length+' timed words; alignment loss: '+(data.alignment_loss??'not supplied')+'.';
+    }catch(error){$('transcriptionStatus').textContent='Forced alignment failed: '+error.message;}
+    finally{button.disabled=false;}
+};
+$('downloadTranscriptVtt').onclick=()=>exportTranscript('vtt');
+$('downloadTranscriptSrt').onclick=()=>exportTranscript('srt');
+
 /* AUDIO EDITOR */
 
 $('audioFiles').onchange=async e=>{
