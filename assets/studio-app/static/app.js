@@ -8,7 +8,7 @@ function nav(view){
     document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===view));
     document.querySelectorAll('.nav').forEach(x=>x.classList.toggle('active',x.dataset.view===view));
     if(view==='projects')renderProjectInfo();
-    if(view==='video'){renderVisualizerAudioOptions();renderConsentAssetOptions();}
+    if(view==='video'){renderVisualizerAudioOptions();renderCloudVisualizerAssets();renderConsentAssetOptions();}
 }
 
 document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>nav(b.dataset.view));
@@ -1346,6 +1346,7 @@ async function uploadImportedAudioToCloud(){
         project.sourceAssets=project.sourceAssets||[];
         project.sourceAssets.push(...uploaded);
         renderConsentAssetOptions();
+        renderCloudVisualizerAssets();
         persist();
         const cloudSaved=await saveCloudProject();
         status.textContent=cloudSaved
@@ -1374,6 +1375,42 @@ $('consentAudioAsset').onchange=()=>{
     $('grantExternalMediaConsent').disabled=true;
     $('consentStatus').textContent='Review the provider disclosure again for the selected audio asset.';
 };
+function renderCloudVisualizerAssets(){
+    const select=$('cloudVisualizerAudioAsset');if(!select)return;
+    const previous=select.value;select.replaceChildren();
+    const assets=[
+        ...(project.sourceAssets||[]).filter(item=>item.id&&['source_audio','recording','mix','vocal','instrumental','stem'].includes(item.kind)),
+        ...(project.generatedAssets||[]).filter(item=>item.id&&['generated_audio','instrumental','mix'].includes(item.kind))
+    ];
+    if(!assets.length){const option=document.createElement('option');option.value='';option.textContent='No saved audio assets listed';select.append(option);return;}
+    assets.forEach(item=>{const option=document.createElement('option');option.value=item.id;option.textContent=item.fileName||item.name||item.kind||('Audio asset '+item.id.slice(0,8));select.append(option);});
+    select.value=assets.some(item=>item.id===previous)?previous:assets[0].id;
+}
+async function openCloudAudioForVisualizer(){
+    const id=$('cloudVisualizerAudioAsset').value,status=$('audioVisualizerStatus');
+    if(!id){status.textContent='No saved audio asset is available in this cloud project.';return;}
+    try{
+        const signed=await studioApi('/api/assets/'+encodeURIComponent(id)+'/download');
+        const response=await fetch(signed.url);
+        if(!response.ok)throw Error('Could not download the selected private audio asset.');
+        const blob=await response.blob();
+        const extension=(blob.type||signed.mime_type||'audio/mpeg').includes('wav')?'wav':((blob.type||signed.mime_type||'').includes('mp4')?'m4a':'mp3');
+        const file=new File([blob],'saved-project-audio-'+Date.now()+'.'+extension,{type:blob.type||signed.mime_type||'audio/mpeg'});
+        const url=URL.createObjectURL(blob);
+        const duration=await new Promise(resolve=>{
+            const probe=new Audio();probe.preload='metadata';
+            probe.onloadedmetadata=()=>resolve(Number.isFinite(probe.duration)?probe.duration:0);
+            probe.onerror=()=>resolve(0);probe.src=url;
+        });
+        audioItems.push({name:file.name,url,file,duration});
+        renderTracks();
+        $('visualizerAudioSource').value=String(audioItems.length-1);
+        setVisualizerAudioSource();
+        status.textContent='Saved cloud audio loaded into the local visualizer. It was downloaded from your private project storage, not sent to an AI provider.';
+    }catch(error){status.textContent='Could not load saved audio: '+error.message;}
+}
+$('openCloudAudioForVisualizer').onclick=openCloudAudioForVisualizer;
+
 async function loadExternalConsentPolicy(){
     const status=$('consentStatus'),assetId=$('consentAudioAsset').value;
     if(!assetId){status.textContent='Upload and verify an audio file in private cloud storage first.';return;}
