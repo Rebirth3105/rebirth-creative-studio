@@ -1,0 +1,182 @@
+import os
+import unittest
+import uuid
+from unittest.mock import patch
+
+import httpx
+from fastapi import FastAPI, HTTPException
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from assets import (
+    CONSENT_PURPOSE,
+    _consent_disclosure,
+    require_external_media_consent,
+    router as assets_router,
+)
+from auth_routes import _memory_hits, _memory_lock, get_auth_db, router as auth_router
+from models import Asset, Base, Project, User
+
+
+class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
+    TEST_PASSWORD = "p" * 16
+
+    async def asyncSetUp(self):
+        with _memory_lock:
+            _memory_hits.clear()
+        self.engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(self.engine)
+        self.factory = sessionmaker(bind=self.engine, expire_on_commit=False)
+        self.app = FastAPI()
+        self.app.include_router(auth_router)
+        self.app.include_router(assets_router)
+
+        def override_db():
+            with self.factory() as session:
+                yield session
+
+        self.app.dependency_overrides[get_auth_db] = override_db
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app),
+            base_url="http://testserver",
+        )
+        self.env = patch.dict(os.environ, {
+            "AUTH_SECRET_KEY": "c" * 48,
+            "REGISTRATION_INVITE_CODE": "invite-" + "d" * 32,
+            "APP_BASE_URL": "http://testserver",
+            "AI_AUDIO_TO_VIDEO_PROVIDER": "runway",
+        })
+        self.env.start()
+        csrf = (await self.client.get("/api/auth/csrf")).json()["csrf_token"]
+        response = await self.client.post(
+            "/api/auth/register",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "email": "consent-owner@example.com",
+                "password": self.TEST_PASSWORD,
+                "invite_code": "invite-" + "d" * 32,
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        with self.factory() as db:
+            self.user = db.query(User).filter_by(email="consent-owner@example.com").one()
+            project = Project(owner_id=self.user.id, title="Consent test", manifest={}, version=1)
+            db.add(project)
+            db.flush()
+            self.project_id = project.id
+            self.asset_id = uuid.uuid4()
+            db.add(Asset(
+                id=self.asset_id,
+                owner_id=self.user.id,
+                project_id=project.id,
+                kind="source_audio",
+                storage_key=f"users/{self.user.id}/test/source.wav",
+                mime_type="audio/wav",
+                size_bytes=4096,
+                sha256="a" * 64,
+                status="READY",
+            ))
+            db.commit()
+
+    async def asyncTearDown(self):
+        await self.client.aclose()
+        self.env.stop()
+        Base.metadata.drop_all(self.engine)
+        self.engine.dispose()
+
+    async def test_consent_is_provider_asset_and_purpose_scoped_and_revocable(self):
+        policy_response = await self.client.get(
+            "/api/assets/consent-policies?purpose=audio_to_video"
+        )
+        self.assertEqual(policy_response.status_code, 200)
+        policy = policy_response.json()["providers"][0]
+        self.assertEqual(policy["provider"], "runway")
+        self.assertEqual(policy["purpose"], CONSENT_PURPOSE)
+        self.assertIn("retention", policy)
+        self.assertIn("privacy_url", policy)
+
+        with self.factory() as db:
+            owner = db.query(User).filter_by(id=self.user.id).one()
+            asset = db.query(Asset).filter_by(id=self.asset_id).one()
+            with self.assertRaises(HTTPException) as missing:
+                require_external_media_consent(db, owner, asset, "runway", CONSENT_PURPOSE)
+            self.assertEqual(missing.exception.status_code, 403)
+
+        csrf = self.client.cookies.get("rebirth_csrf")
+        granted = await self.client.post(
+            "/api/assets/consents",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "asset_id": str(self.asset_id),
+                "provider": "runway",
+                "purpose": CONSENT_PURPOSE,
+                "consent_text_version": policy["consent_text_version"],
+                "rights_confirmed": True,
+                "authorize_external_processing": True,
+            },
+        )
+        self.assertEqual(granted.status_code, 200, granted.text)
+        consent_id = granted.json()["id"]
+
+        with self.factory() as db:
+            owner = db.query(User).filter_by(id=self.user.id).one()
+            asset = db.query(Asset).filter_by(id=self.asset_id).one()
+            require_external_media_consent(db, owner, asset, "runway", CONSENT_PURPOSE)
+            with self.assertRaises(HTTPException) as other_provider:
+                require_external_media_consent(db, owner, asset, "openai", CONSENT_PURPOSE)
+            self.assertEqual(other_provider.exception.status_code, 403)
+            other_asset = Asset(
+                id=uuid.uuid4(), owner_id=self.user.id, project_id=self.project_id,
+                kind="source_audio", storage_key="users/other.wav", mime_type="audio/wav",
+                size_bytes=100, sha256="b" * 64, status="READY",
+            )
+            db.add(other_asset)
+            db.flush()
+            with self.assertRaises(HTTPException) as wrong_asset:
+                require_external_media_consent(db, owner, other_asset, "runway", CONSENT_PURPOSE)
+            self.assertEqual(wrong_asset.exception.status_code, 403)
+
+        revoked = await self.client.post(
+            f"/api/assets/consents/{consent_id}/revoke",
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(revoked.status_code, 200, revoked.text)
+        self.assertTrue(revoked.json()["revoked"])
+        with self.factory() as db:
+            owner = db.query(User).filter_by(id=self.user.id).one()
+            asset = db.query(Asset).filter_by(id=self.asset_id).one()
+            with self.assertRaises(HTTPException) as after_revoke:
+                require_external_media_consent(db, owner, asset, "runway", CONSENT_PURPOSE)
+            self.assertEqual(after_revoke.exception.status_code, 403)
+
+    async def test_consent_requires_both_explicit_authorization_and_rights(self):
+        policy = _consent_disclosure("runway")
+        csrf = self.client.cookies.get("rebirth_csrf")
+        response = await self.client.post(
+            "/api/assets/consents",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "asset_id": str(self.asset_id),
+                "provider": "runway",
+                "purpose": CONSENT_PURPOSE,
+                "consent_text_version": policy["consent_text_version"],
+                "rights_confirmed": True,
+                "authorize_external_processing": False,
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+
+    async def test_policy_unavailable_when_no_audio_video_provider_configured(self):
+        with patch.dict(os.environ, {"AI_AUDIO_TO_VIDEO_PROVIDER": ""}):
+            response = await self.client.get("/api/assets/consent-policies")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["providers"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
