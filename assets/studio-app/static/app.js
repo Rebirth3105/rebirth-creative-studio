@@ -482,7 +482,13 @@ $('renderVideo').onclick=async()=>{
         const fd=new FormData();
         videoItems.forEach(x=>fd.append('files',x.file,x.name));
 
-        const res=await fetch('/api/render-video',{method:'POST',body:fd});
+        const token=await csrfValue();
+        const res=await fetch('/api/render-video',{
+            method:'POST',
+            body:fd,
+            credentials:'same-origin',
+            headers:{'X-CSRF-Token':token}
+        });
         if(!res.ok)throw Error(await res.text());
 
         const blob=await res.blob();
