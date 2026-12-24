@@ -378,14 +378,14 @@ async function startAudioVisualizer(){
             visualizerContext=new (window.AudioContext||window.webkitAudioContext)();
             visualizerAnalyser=visualizerContext.createAnalyser();visualizerAnalyser.fftSize=2048;
             visualizerSource=visualizerContext.createMediaElementSource(audio);
-            visualizerAudioDestination=visualizerContext.createMediaStreamDestination();
             visualizerSource.connect(visualizerAnalyser);
             visualizerAnalyser.connect(visualizerContext.destination);
-            visualizerAnalyser.connect(visualizerAudioDestination);
         }
         if(visualizerContext.state==='suspended')await visualizerContext.resume();
         if(visualizerRecorder&&visualizerRecorder.state==='recording')throw Error('A visualizer recording is already running.');
         visualizerChunks=[];
+        visualizerAudioDestination=visualizerContext.createMediaStreamDestination();
+        visualizerAnalyser.connect(visualizerAudioDestination);
         visualizerCanvasStream=canvas.captureStream(30);
         const stream=new MediaStream([...visualizerCanvasStream.getVideoTracks(),...visualizerAudioDestination.stream.getAudioTracks()]);
         const mime=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(type=>MediaRecorder.isTypeSupported(type));
@@ -1335,4 +1335,78 @@ async function uploadImportedAudioToCloud(){
         status.textContent='Cloud audio upload failed: '+error.message;
     }finally{button.disabled=false;}
 }
+
 $('uploadAudioCloud').onclick=uploadImportedAudioToCloud;
+
+let currentExternalConsentPolicy=null,activeExternalConsentId=null;
+function renderConsentAssetOptions(){
+    const select=$('consentAudioAsset');if(!select)return;
+    const previous=select.value;select.replaceChildren();
+    const assets=(project.sourceAssets||[]).filter(item=>item.id&&['source_audio','recording','mix','vocal','instrumental','stem'].includes(item.kind));
+    if(!assets.length){const option=document.createElement('option');option.value='';option.textContent='Upload audio to private cloud storage first';select.append(option);return;}
+    assets.forEach(item=>{const option=document.createElement('option');option.value=item.id;option.textContent=item.fileName||item.name||('Audio asset '+item.id.slice(0,8));select.append(option);});
+    select.value=assets.some(item=>item.id===previous)?previous:assets[0].id;
+}
+$('consentAudioAsset').onchange=()=>{
+    currentExternalConsentPolicy=null;activeExternalConsentId=null;
+    $('consentPolicyDetails').hidden=true;$('revokeExternalMediaConsent').hidden=true;
+    $('grantExternalMediaConsent').disabled=true;
+    $('consentStatus').textContent='Review the provider disclosure again for the selected audio asset.';
+};
+async function loadExternalConsentPolicy(){
+    const status=$('consentStatus'),assetId=$('consentAudioAsset').value;
+    if(!assetId){status.textContent='Upload and verify an audio file in private cloud storage first.';return;}
+    try{
+        status.textContent='Loading the currently configured provider disclosure…';
+        const data=await studioApi('/api/assets/consent-policies?purpose=audio_to_video');
+        const policy=(data.providers||[])[0];
+        if(!policy)throw Error(data.message||'No reviewed audio-to-video provider is configured. No external transfer is available.');
+        currentExternalConsentPolicy=policy;
+        $('consentProviderName').textContent='Provider: '+policy.name+' ('+policy.provider+') · Purpose: '+policy.purpose;
+        $('consentReason').textContent='Why this provider receives the file: '+policy.reason;
+        $('consentDataShared').replaceChildren();
+        (policy.data_shared||[]).forEach(item=>{const li=document.createElement('li');li.textContent=item;$('consentDataShared').append(li);});
+        $('consentRetention').textContent=policy.retention;
+        $('consentPrivacyLink').href=policy.privacy_url;
+        $('consentDisclosureText').textContent=policy.consent_text;
+        $('consentPolicyDetails').hidden=false;
+        $('consentRightsConfirmed').checked=false;$('consentExternalAuthorized').checked=false;
+        $('grantExternalMediaConsent').disabled=false;
+        const prior=await studioApi('/api/assets/consents?asset_id='+encodeURIComponent(assetId));
+        const active=(prior.consents||[]).find(item=>item.provider===policy.provider&&item.revoked_at===null);
+        activeExternalConsentId=active?.id||null;
+        $('revokeExternalMediaConsent').hidden=!activeExternalConsentId;
+        $('grantExternalMediaConsent').disabled=!!activeExternalConsentId;
+        status.textContent=activeExternalConsentId
+            ?'Active consent exists for this exact asset/provider/purpose. You may revoke it below.'
+            :'No active consent. Review the disclosure and tick both confirmations to authorize external processing.';
+    }catch(error){currentExternalConsentPolicy=null;$('consentPolicyDetails').hidden=true;status.textContent='External processing unavailable: '+error.message;}
+}
+$('loadConsentPolicy').onclick=loadExternalConsentPolicy;
+$('grantExternalMediaConsent').onclick=async()=>{
+    const policy=currentExternalConsentPolicy,assetId=$('consentAudioAsset').value,status=$('consentStatus');
+    if(!policy||!assetId)return;
+    if(!$('consentRightsConfirmed').checked||!$('consentExternalAuthorized').checked){status.textContent='Both rights confirmation and explicit provider authorization are required.';return;}
+    const button=$('grantExternalMediaConsent');button.disabled=true;
+    try{
+        const result=await studioApi('/api/assets/consents',{method:'POST',body:JSON.stringify({
+            asset_id:assetId,provider:policy.provider,purpose:policy.purpose,
+            consent_text_version:policy.consent_text_version,
+            rights_confirmed:true,authorize_external_processing:true
+        })});
+        activeExternalConsentId=result.id;
+        $('revokeExternalMediaConsent').hidden=false;
+        status.textContent='Consent recorded for '+result.provider+', this exact audio asset and audio-to-video purpose only. No file has been transferred.';
+    }catch(error){status.textContent='Consent was not recorded: '+error.message;button.disabled=false;}
+};
+$('revokeExternalMediaConsent').onclick=async()=>{
+    if(!activeExternalConsentId)return;
+    try{
+        await studioApi('/api/assets/consents/'+encodeURIComponent(activeExternalConsentId)+'/revoke',{method:'POST'});
+        activeExternalConsentId=null;$('revokeExternalMediaConsent').hidden=true;
+        $('grantExternalMediaConsent').disabled=false;
+        $('consentStatus').textContent='Consent revoked. Future submissions for this asset/provider/purpose will be denied.';
+    }catch(error){$('consentStatus').textContent='Could not revoke consent: '+error.message;}
+};
+renderConsentAssetOptions();
+
