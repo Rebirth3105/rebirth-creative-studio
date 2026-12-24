@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 
 from database import build_engine, session_factory
-from models import Asset, Transcript, TranscriptionJob
+from models import Asset, ConsentRecord, Transcript, TranscriptionJob
 from storage import MAX_MEDIA_BYTES, S3MediaStorage
 from transcription import _api_key, _provider_post, _validate_words
 
@@ -84,6 +84,14 @@ def process_transcription_job(job_id: str) -> str:
             Asset.status == "READY",
             Asset.kind == "speech_audio",
         ).first()
+        consent = db.query(ConsentRecord).filter(
+            ConsentRecord.owner_id == task.owner_id,
+            ConsentRecord.asset_id == task.asset_id,
+            ConsentRecord.provider == "elevenlabs",
+            ConsentRecord.purpose == "speech_processing",
+            ConsentRecord.revoked_at.is_(None),
+            ConsentRecord.rights_confirmed.is_(True),
+        ).order_by(ConsentRecord.granted_at.desc()).first()
         transcript = None
         if task.operation == "align" and task.transcript_id:
             transcript = db.query(Transcript).filter(
