@@ -73,6 +73,7 @@ class ProviderJobApiTests(unittest.IsolatedAsyncioTestCase):
             "AI_VIDEO_PROVIDER": "runway",
             "AI_VIDEO_API_KEY": "x" * 32,
             "AI_COST_ESTIMATE_MARGIN": "1.2",
+            "AI_USER_DAILY_BUDGET_USD": "10.00",
         })
         self.env.start()
         self.registry_patch = patch("jobs.build_provider_registry", return_value=FakeRegistry())
