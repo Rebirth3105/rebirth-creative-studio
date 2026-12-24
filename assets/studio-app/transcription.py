@@ -205,6 +205,14 @@ async def transcribe_audio(
         await file.close()
         if existing.project_id != project.id or existing.operation != "transcribe":
             raise HTTPException(409, "This idempotency key is already bound to another task.")
+        if existing.state == "FAILED" and existing.error_code == "queue_unavailable":
+            existing.state = "QUEUED"
+            existing.error_code = None
+            existing.error_message = None
+            existing.completed_at = None
+            db.commit()
+            db.refresh(existing)
+            return _enqueue_task(existing, db)
         return _serialize_task(existing)
     content_type = (file.content_type or "").split(";", 1)[0].lower()
     if content_type not in ALLOWED_TYPES:
