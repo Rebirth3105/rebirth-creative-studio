@@ -9,13 +9,13 @@
 - Optional video export uploads clips to the web process and uses FFmpeg synchronously.
 - Lyrics generation is a deterministic local English template, not an AI model.
 - Microphone capture uses the browser MediaRecorder API and records the user's actual microphone.
-- There is no application authentication, user authorization, configured object-storage bucket, configured Redis service, or configured AI provider adapter. PostgreSQL ORM models/migration, private S3 presigned-storage service, and Redis/RQ queue/worker code now exist, but no database, bucket, or Redis service is provisioned and no authenticated endpoint creates jobs or uploads.
+- There is no application authentication, user authorization, configured object-storage bucket, or configured Redis service. PostgreSQL ORM models/migration, private S3 presigned-storage service, Redis/RQ queue/worker code, and a real ElevenLabs Music adapter now exist. No database, bucket, or Redis service is provisioned, no API credentials are configured, and no authenticated endpoint creates jobs or uploads.
 
 ## Provider integration boundary
 
-`providers.py` defines typed capability, job, health, and adapter contracts. `ProviderRegistry` reports only safe configuration metadata. A provider is never reported as available solely because an environment variable or API key exists. A real adapter must be installed, support the requested capability, and pass a live health check before generation endpoints can use it.
+`providers.py` defines typed capability, job, health, and adapter contracts. `ProviderRegistry` reports only safe configuration metadata. A provider is never reported as available solely because an environment variable or API key exists. The built-in ElevenLabs Music adapter supports instrumental generation and complete lyric-led songs with singing direction. It performs a live API health check before worker execution and stores the resulting audio in private S3-compatible storage. The API returns a complete audio mix, not isolated lead-vocal stems. Isolated singing-vocal generation remains unavailable.
 
-Singing vocals, speech synthesis, instrumental generation, full-song generation, and video generation are separate capabilities. Speech synthesis must never be used as a substitute for singing. The current release registers no production adapters; capability status therefore remains unavailable.
+Speech synthesis, singing vocals, instrumental generation, full-song generation, and video generation are separate capabilities. Speech synthesis must never be used as a substitute for singing. No provider credentials or storage services are configured in the current environment; real-provider acceptance remains blocked.
 
 ## Current capability matrix
 
@@ -23,10 +23,10 @@ Singing vocals, speech synthesis, instrumental generation, full-song generation,
 |---|---|---|
 | Human microphone recording | WORKING (browser) | MediaRecorder capture; tab-local until downloaded |
 | Local template lyrics | WORKING (limited) | English-only deterministic template |
-| AI lyrics provider | NOT IMPLEMENTED | Contract only; no provider adapter |
-| Instrumental generation | NOT IMPLEMENTED | No model/API connected |
-| Melodic singing vocals | NOT IMPLEMENTED | No singing model/API connected |
-| Full-song generation | NOT IMPLEMENTED | No compatible provider connected |
+| AI lyrics provider | NOT IMPLEMENTED | Contract only; no LLM adapter |
+| Instrumental generation | PARTIAL | ElevenLabs Music v2.5 adapter implemented; requires paid API key, cost approval, private S3 and real-output acceptance test |
+| Melodic singing vocals | PARTIAL | ElevenLabs full-song adapter requests lyric-led sung composition; no isolated vocal track; no genuine output verified |
+| Full-song generation | PARTIAL | ElevenLabs Music v2.5 composition-plan adapter implemented; API credentials and cost-approved execution unavailable |
 | Audio import and preview | PARTIAL | Browser-local tracks; basic single-track preview |
 | WAV export | PARTIAL | Browser decoded-buffer export; first track only |
 | MP3 export / mastering | NOT IMPLEMENTED | No encoder/mastering chain |
@@ -34,7 +34,7 @@ Singing vocals, speech synthesis, instrumental generation, full-song generation,
 | FFmpeg MP4 concatenation | PARTIAL | Synchronous request; requires server FFmpeg |
 | Text-to-video / image-to-video | NOT IMPLEMENTED | No video provider |
 | Audio-to-video / lip sync | NOT IMPLEMENTED | No provider, consent workflow, or synchronization pipeline |
-| Durable queue/worker | PARTIAL | Redis/RQ queue and worker state transitions implemented; no Redis provisioned or provider adapter registered |
+| Durable queue/worker | PARTIAL | Redis/RQ worker supports provider health checks, durable task IDs, cancellation polling and terminal states; no Redis provisioned |
 | Private S3 storage service | PARTIAL | Presigned upload/download and key validation implemented; no bucket provisioned or authenticated endpoint |
 | Relational schema | PARTIAL | SQLAlchemy models and Alembic migration committed; no live DB provisioned or API integration |
 | Persistent projects/media | NOT IMPLEMENTED | localStorage and ephemeral browser/server files only |
