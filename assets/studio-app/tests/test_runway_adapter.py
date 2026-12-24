@@ -1,7 +1,8 @@
 import unittest
 from decimal import Decimal
 
-from adapters.runway_video import (build_runway_request, estimate_runway_cost, _allowed_output_host,\n    build_runway_image_request, estimate_runway_image_cost)
+from adapters.runway_video import (build_runway_request, estimate_runway_cost, _allowed_output_host,
+    build_runway_image_request, estimate_runway_image_cost)
 
 
 class RunwayVideoRequestTests(unittest.TestCase):
