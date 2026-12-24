@@ -24,5 +24,5 @@ For register, login, and logout, send the CSRF cookie value in the `X-CSRF-Token
 
 - Registration is invite-only but does not yet verify email ownership.
 - There is no password reset, MFA, administrator role, account deletion workflow, or user-facing sign-in UI.
-- Versioned project-manifest HTTP endpoints are protected by owner filtering and support safe local import, optimistic concurrency, history, and restore. Asset and provider-job HTTP endpoints are not yet exposed. Do not treat the existence of authentication endpoints as proof that all studio operations are protected.
+- Versioned project-manifest HTTP endpoints are protected by owner filtering and support safe local import, optimistic concurrency, history, and restore. Provider-job estimate, submit, status, and cancellation endpoints are protected by owner filtering and CSRF on mutations. Media asset upload/download endpoints are not yet exposed. Do not treat the existence of authentication endpoints as proof that all studio operations are protected.
 - Configure Redis before production use; the in-memory rate limiter is only a single-process fallback.
