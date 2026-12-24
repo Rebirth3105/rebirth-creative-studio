@@ -438,10 +438,16 @@ async function startAudioVisualizer(){
 function stopAudioVisualizer(){
     const audio=$('visualizerAudio');
     if(Number.isFinite(audio.currentTime))visualizerRecordedDuration=Math.max(0,audio.currentTime);
-    audio.pause();
     if(visualizerFrame){cancelAnimationFrame(visualizerFrame);visualizerFrame=null;}
-    if(visualizerRecorder&&visualizerRecorder.state==='recording')visualizerRecorder.stop();
-    else{$('startAudioVisualizer').disabled=false;$('stopAudioVisualizer').disabled=true;}
+    if(visualizerRecorder&&visualizerRecorder.state==='recording'){
+        // Ask MediaRecorder to finalize the muxed streams before pausing the
+        // source element, so the final Opus packet can be flushed cleanly.
+        visualizerRecorder.stop();
+        audio.pause();
+    }else{
+        audio.pause();
+        $('startAudioVisualizer').disabled=false;$('stopAudioVisualizer').disabled=true;
+    }
 }
 $('startAudioVisualizer').onclick=startAudioVisualizer;
 $('stopAudioVisualizer').onclick=stopAudioVisualizer;
