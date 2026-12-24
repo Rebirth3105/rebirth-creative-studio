@@ -52,7 +52,7 @@ This is an initial architecture-selection review, not a claim that any provider 
 ### Provider job cost confirmation
 - The authenticated job API recomputes estimates on the server and requires an exact user-confirmed estimate before enqueueing paid work. It also verifies project ownership, provider selection, adapter capability, provider health, and idempotency.
 - Runway uses the published credit schedule in code. OpenAI requires current per-million-token rates via `OPENAI_LYRICS_INPUT_USD_PER_MILLION_TOKENS` and `OPENAI_LYRICS_OUTPUT_USD_PER_MILLION_TOKENS`. ElevenLabs uses an operator-configured effective plan rate via `ELEVENLABS_MUSIC_COST_PER_MINUTE_USD`; this is not represented as a vendor quote. All configurable estimates apply `AI_COST_ESTIMATE_MARGIN`.
-- Without required pricing values, estimate requests fail closed. No provider job can be queued without explicit cost confirmation.
+- Without required pricing values, estimate requests fail closed. No provider job can be queued without explicit cost confirmation. The job API also enforces a configured rolling 24-hour per-user budget, optional global budget, active-job limit, and request rate limits. Set AI_USER_DAILY_BUDGET_USD, optionally AI_GLOBAL_DAILY_BUDGET_USD, and MAX_ACTIVE_PROVIDER_JOBS_PER_USER. Budget accounting reserves estimates, not verified final vendor charges.
 
 ## Implemented adapter boundary
 
