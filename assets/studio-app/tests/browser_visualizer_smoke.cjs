@@ -136,7 +136,7 @@ function makeWav(seconds = 4, sampleRate = 44100) {
       '-v', 'error', '-i', output, '-map', '0:v:0',
       '-progress', 'pipe:1', '-nostats', '-f', 'null', '-'
     ], { encoding: 'utf8' });
-    const decodedFrames = decodeProgress.split(/\\r?\\n/).filter(line => line.startsWith('frame='))
+    const decodedFrames = decodeProgress.split('\n').filter(line => line.startsWith('frame='))
       .map(line => Number(line.slice(6))).filter(Number.isFinite).at(-1) || 0;
     assert(decodedFrames >= 10, `Recorded video decoded to too few frames: ${decodedFrames}`);
     const [fpsNumerator, fpsDenominator] = String(videoStream.r_frame_rate || '30/1').split('/').map(Number);
