@@ -78,7 +78,7 @@ Speech synthesis is a separate capability and is not used as a substitute for me
 
 ## Cloud projects and authentication
 
-Project manifests are stored in PostgreSQL when configured. The API filters by authenticated owner and supports immutable version history, optimistic concurrency, and restore-as-new-version. Import creates a new record and never overwrites the browser project. The My Projects UI supports invite-only sign-in and cloud manifest save/load, while preserving a local backup before switching workspaces.
+Project manifests are stored in PostgreSQL when configured. The API filters by authenticated owner and supports immutable version history, optimistic concurrency, and restore-as-new-version. Import creates a new record and never overwrites the browser project. The My Projects UI supports invite-only sign-in, cloud manifest save/load, immutable version history/restore, recent provider job history, cancellation where supported, and short-lived generated-asset downloads, while preserving a local backup before switching workspaces.
 
 Cloud project manifests currently persist metadata and lyrics only. Original audio/video binaries remain local; browser object URLs and data URLs are rejected from cloud manifests.
 
