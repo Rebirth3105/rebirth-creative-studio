@@ -245,6 +245,131 @@ function renderTakes(){
     });
 }
 
+/* SPEECH TRANSCRIPTION AND FORCED ALIGNMENT */
+let activeTranscript=null,transcriptionRequestKey=null,alignmentRequestKey=null;
+function renderTranscriptWords(words){
+    const host=$('transcriptWords');host.replaceChildren();host.className=words.length?'tracks':'tracks empty';
+    if(!words.length){host.textContent='No word timing data returned.';return;}
+    words.filter(w=>w.type==='word'||!w.type).forEach((word,index)=>{
+        const row=document.createElement('div');row.className='track-row';
+        const seek=document.createElement('button');seek.type='button';seek.className='textbtn';seek.textContent=word.text;
+        seek.title='Word '+(index+1)+' at '+Number(word.start).toFixed(3)+' seconds';
+        seek.onclick=()=>{const audio=audioItems.find(x=>x.player&&x.player.readyState>0)||audioItems[0];if(audio){if(!audio.player)audio.player=new Audio(audio.url);audio.player.currentTime=Number(word.start)||0;audio.player.play().catch(()=>{});}};
+        const time=document.createElement('small');time.textContent=Number(word.start).toFixed(3)+'s – '+Number(word.end).toFixed(3)+'s';
+        row.append(seek,time);host.append(row);
+    });
+}
+function subtitleTime(value,comma=true){
+    const ms=Math.max(0,Math.round(Number(value||0)*1000)),hours=Math.floor(ms/3600000),minutes=Math.floor(ms%3600000/60000),seconds=Math.floor(ms%60000/1000),millis=ms%1000;
+    return String(hours).padStart(2,'0')+':'+String(minutes).padStart(2,'0')+':'+String(seconds).padStart(2,'0')+(comma?',':'.')+String(millis).padStart(3,'0');
+}
+function exportTimedTranscript(kind){
+    if(!activeTranscript)return;
+    const words=(activeTranscript.words||[]).filter(w=>w.type==='word'||!w.type);
+    if(!words.length){$('transcriptionStatus').textContent='Run transcription or forced alignment before exporting timed subtitles.';return;}
+    const groups=[];let current=[];
+    for(const word of words){current.push(word);if(/[.!?]$/.test(word.text)||current.length>=10){groups.push(current);current=[];}}
+    if(current.length)groups.push(current);
+    const lines=groups.map((group,index)=>{
+        const start=group[0].start,end=group[group.length-1].end,text=group.map(w=>w.text).join(' ');
+        return kind==='srt'?(index+1)+'\n'+subtitleTime(start)+' --> '+subtitleTime(end)+'\n'+text:
+            subtitleTime(start,false)+' --> '+subtitleTime(end,false)+'\n'+text;
+    });
+    const body=kind==='srt'?lines.join('\n\n')+'\n':'WEBVTT\n\n'+lines.join('\n\n')+'\n';
+    const blob=new Blob([body],{type:kind==='srt'?'application/x-subrip':'text/vtt'}),url=URL.createObjectURL(blob);
+    const link=document.createElement('a');link.href=url;link.download='rebirth-transcript.'+kind;link.click();URL.revokeObjectURL(url);
+}
+async function waitForTranscriptionJob(jobId,status){
+    for(let attempt=0;attempt<240;attempt++){
+        await new Promise(resolve=>setTimeout(resolve,1500));
+        const current=await studioApi('/api/transcriptions/jobs/'+encodeURIComponent(jobId));
+        status.textContent='Speech job '+current.state.toLowerCase()+'.';
+        if(current.state==='COMPLETED')return current;
+        if(current.state==='FAILED'||current.state==='CANCELLED')throw Error(current.error_message||('Speech job ended with '+current.state+'.'));
+    }
+    throw Error('Speech processing is still running. The durable job remains in project history.');
+}
+$('runTranscription').onclick=async()=>{
+    const file=$('transcriptionAudio').files[0],status=$('transcriptionStatus'),button=$('runTranscription');
+    if(!file){status.textContent='Choose an audio file first.';return;}
+    if(!$('transcriptionRights').checked||!$('transcriptionProviderConsent').checked){status.textContent='Both rights confirmation and explicit ElevenLabs authorization are required.';return;}
+    if(!await saveCloudProject()||!project.cloudId){status.textContent='Sign in and save this project to the cloud before transcription.';return;}
+    button.disabled=true;
+    try{
+        transcriptionRequestKey=transcriptionRequestKey||((globalThis.crypto&&crypto.randomUUID)?crypto.randomUUID():'stt-'+Date.now()+'-'+Math.random().toString(36).slice(2));
+        const form=new FormData();form.append('project_id',project.cloudId);form.append('provider_processing_authorized','true');
+        form.append('rights_confirmed','true');form.append('idempotency_key',transcriptionRequestKey);form.append('file',file,file.name);
+        status.textContent='Uploading source audio securely and calculating its duration on the server…';
+        let response=await fetch('/api/transcriptions',{method:'POST',headers:{'X-CSRF-Token':await csrfValue()},body:form,credentials:'same-origin'});
+        let result=await response.json().catch(()=>({}));
+        if(response.status===409&&result.detail&&result.detail.code==='cost_confirmation_required'){
+            const detail=result.detail;
+            const approved=confirm('ElevenLabs Scribe v3 transcription cost approval\nDuration: '+detail.duration_seconds+' seconds\nEstimated cost: $'+detail.estimated_cost_usd+' USD\nThe amount is calculated from server-probed media duration and configured plan rate. Continue?');
+            if(!approved){status.textContent='Cancelled before provider submission. No metered request was made.';return;}
+            form.append('confirm_cost','true');form.append('confirmed_cost_usd',detail.estimated_cost_usd);
+            response=await fetch('/api/transcriptions',{method:'POST',headers:{'X-CSRF-Token':await csrfValue()},body:form,credentials:'same-origin'});
+            result=await response.json().catch(()=>({}));
+        }
+        if(!response.ok)throw Error(typeof result.detail==='string'?result.detail:JSON.stringify(result.detail||'Could not queue transcription.'));
+        transcriptionRequestKey=null;
+        status.textContent='Audio stored privately. Waiting for the Scribe v3 transcription job…';
+        const completed=await waitForTranscriptionJob(result.job_id,status);
+        if(!completed.transcript_id)throw Error('Transcription completed without a transcript record.');
+        activeTranscript=await studioApi('/api/transcriptions/'+encodeURIComponent(completed.transcript_id));
+        $('transcriptEditor').value=activeTranscript.text;
+        $('saveTranscript').disabled=false;$('alignTranscript').disabled=false;
+        $('downloadTranscriptVtt').disabled=!(activeTranscript.words||[]).length;
+        $('downloadTranscriptSrt').disabled=!(activeTranscript.words||[]).length;
+        renderTranscriptWords(activeTranscript.words||[]);
+        status.textContent='Scribe v3 transcription saved. '+(activeTranscript.words||[]).length+' timestamped tokens; language '+(activeTranscript.language_code||'not detected')+'.';
+    }catch(error){status.textContent='Transcription failed: '+error.message;}
+    finally{button.disabled=false;}
+};
+$('saveTranscript').onclick=async()=>{
+    if(!activeTranscript)return;
+    const button=$('saveTranscript');button.disabled=true;
+    try{
+        activeTranscript=await studioApi('/api/transcriptions/'+encodeURIComponent(activeTranscript.id),{
+            method:'PATCH',body:JSON.stringify({text:$('transcriptEditor').value})
+        });
+        renderTranscriptWords(activeTranscript.words||[]);
+        $('alignTranscript').disabled=false;$('downloadTranscriptVtt').disabled=true;$('downloadTranscriptSrt').disabled=true;
+        $('transcriptionStatus').textContent='Transcript edits saved. Run forced alignment to refresh the word timings.';
+    }catch(error){$('transcriptionStatus').textContent='Could not save transcript: '+error.message;}
+    finally{button.disabled=false;}
+};
+$('alignTranscript').onclick=async()=>{
+    if(!activeTranscript)return;
+    const button=$('alignTranscript'),status=$('transcriptionStatus');button.disabled=true;
+    try{
+        alignmentRequestKey=alignmentRequestKey||((globalThis.crypto&&crypto.randomUUID)?crypto.randomUUID():'align-'+Date.now()+'-'+Math.random().toString(36).slice(2));
+        const path='/api/transcriptions/'+encodeURIComponent(activeTranscript.id)+'/align';
+        const headers={'Idempotency-Key':alignmentRequestKey};
+        let task;
+        try{
+            task=await studioApi(path,{method:'POST',headers,body:JSON.stringify({confirm_cost:false})});
+        }catch(error){
+            if(error.status!==409||!error.detail||error.detail.code!=='cost_confirmation_required')throw error;
+            const approved=confirm('ElevenLabs forced-alignment cost approval\nAudio duration: '+error.detail.duration_seconds+' seconds\nEstimated cost: $'+error.detail.estimated_cost_usd+' USD\nContinue?');
+            if(!approved){status.textContent='Alignment cancelled before provider submission.';return;}
+            task=await studioApi(path,{method:'POST',headers,body:JSON.stringify({
+                confirm_cost:true,confirmed_cost_usd:error.detail.estimated_cost_usd
+            })});
+        }
+        alignmentRequestKey=null;
+        status.textContent='Forced alignment queued…';
+        const completed=await waitForTranscriptionJob(task.job_id,status);
+        activeTranscript=await studioApi('/api/transcriptions/'+encodeURIComponent(completed.transcript_id));
+        renderTranscriptWords(activeTranscript.words||[]);
+        $('downloadTranscriptVtt').disabled=!(activeTranscript.words||[]).length;
+        $('downloadTranscriptSrt').disabled=!(activeTranscript.words||[]).length;
+        status.textContent='Forced alignment completed. '+(activeTranscript.words||[]).length+' word timing records; alignment loss '+(activeTranscript.alignment_loss??'not supplied')+'.';
+    }catch(error){status.textContent='Forced alignment failed: '+error.message;}
+    finally{button.disabled=false;}
+};
+$('downloadTranscriptVtt').onclick=()=>exportTimedTranscript('vtt');
+$('downloadTranscriptSrt').onclick=()=>exportTimedTranscript('srt');
+
 /* AUDIO EDITOR */
 
 $('audioFiles').onchange=async e=>{
@@ -768,7 +893,11 @@ async function studioApi(path,options={}){
     }
     const response=await fetch(path,{...options,method,headers,credentials:'same-origin'});
     const data=await response.json().catch(()=>({}));
-    if(!response.ok)throw Error(data.detail||('Request failed ('+response.status+').'));
+    if(!response.ok){
+        const detail=data.detail;
+        const error=new Error(typeof detail==='string'?detail:JSON.stringify(detail||('Request failed ('+response.status+').')));
+        error.status=response.status;error.detail=detail;throw error;
+    }
     return data;
 }
 
