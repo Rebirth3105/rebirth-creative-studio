@@ -202,6 +202,8 @@ async def transcribe_audio(
     ).first()
     if existing is not None:
         await file.close()
+        if existing.project_id != project.id or existing.operation != "transcribe":
+            raise HTTPException(409, "This idempotency key is already bound to another task.")
         return _serialize_task(existing)
     content_type = (file.content_type or "").split(";", 1)[0].lower()
     if content_type not in ALLOWED_TYPES:
@@ -268,6 +270,33 @@ async def transcribe_audio(
             pass
         raise HTTPException(409, "Could not persist the transcription request. Retry with a new idempotency key.")
     return _enqueue_task(task, db)
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_transcription_job(job_id: str, request: Request,
+                             user: User = Depends(get_current_user),
+                             db: Session = Depends(get_auth_db)):
+    require_csrf(request)
+    try:
+        parsed = uuid.UUID(job_id)
+    except ValueError:
+        raise HTTPException(404, "Transcription job not found.")
+    row = db.query(TranscriptionJob).filter(
+        TranscriptionJob.id == parsed, TranscriptionJob.owner_id == user.id
+    ).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Transcription job not found.")
+    if row.state in {"COMPLETED", "FAILED", "CANCELLED"}:
+        return _serialize_task(row)
+    if row.state != "QUEUED":
+        raise HTTPException(409, "A provider request is already running and cannot be safely cancelled.")
+    row.state = "CANCELLED"
+    row.error_code = "cancelled_by_user"
+    row.error_message = "Cancelled before the provider request started."
+    row.completed_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(row)
+    return _serialize_task(row)
 
 
 @router.get("/jobs/{job_id}")
