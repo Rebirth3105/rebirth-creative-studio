@@ -6,7 +6,7 @@
 - Static HTML, CSS and browser JavaScript in `assets/studio-app/`.
 - Docker image installs FFmpeg and starts one Uvicorn web process.
 - Browser projects are stored in localStorage; media is held in browser memory/object URLs until downloaded.
-- Optional video export uploads clips to the web process and uses FFmpeg synchronously.
+- Optional video export streams uploads in 1 MiB chunks, caps each clip at 250 MiB and aggregate uploads at 500 MiB, and bounds each FFmpeg stage to 10 minutes. It still runs in the web request and is not a durable background render job.
 - Lyrics generation is a deterministic local English template, not an AI model.
 - Microphone capture uses the browser MediaRecorder API and records the user's actual microphone.
 - There is no application authentication, user authorization, configured object-storage bucket, or configured Redis service. PostgreSQL ORM models/migration, private S3 presigned-storage service, Redis/RQ queue/worker code, real OpenAI Responses, ElevenLabs Music, and Runway PixVerse V7 adapters now exist. No database, bucket, or Redis service is provisioned, no API credentials are configured, and no authenticated endpoint creates jobs or uploads.
