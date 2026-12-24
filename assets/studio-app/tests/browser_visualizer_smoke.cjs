@@ -31,6 +31,7 @@ function makeWav(seconds = 4, sampleRate = 44100) {
   });
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rebirth-visualizer-'));
   const output = path.join(tmp, 'visualizer.webm');
+  const mixOutput = path.join(tmp, 'project-mix.wav');
   let browser;
   try {
     await new Promise((resolve, reject) => {
@@ -80,6 +81,28 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     assert(mixerState[1].gain === 0.4 && mixerState[1].pan === 0.6 && mixerState[1].muted,
       `Per-track gain/pan/mute controls did not persist: ${JSON.stringify(mixerState)}`);
     assert(mixerState[0].solo, 'Solo control did not enable exclusive track monitoring');
+
+    // Export a real offline mixdown and inspect the PCM WAV artifact.
+    const mixDownloadPromise = page.waitForEvent('download');
+    await page.locator('#exportWav').click();
+    const mixDownload = await mixDownloadPromise;
+    await mixDownload.saveAs(mixOutput);
+    assert(fs.statSync(mixOutput).size > 100000, 'Rendered project mix WAV is unexpectedly small');
+    const mixProbe = JSON.parse(execFileSync('ffprobe', [
+      '-v', 'error', '-show_entries', 'stream=codec_name,channels,sample_rate,bits_per_sample,duration',
+      '-of', 'json', mixOutput
+    ], { encoding: 'utf8' }));
+    const mixStream = (mixProbe.streams || [])[0];
+    assert(mixStream && mixStream.codec_name === 'pcm_s16le', 'Mix export is not 16-bit PCM WAV');
+    assert(Number(mixStream.channels) === 2 && Number(mixStream.sample_rate) === 44100,
+      'Mix export must be stereo 44.1 kHz');
+    assert(Number(mixStream.duration) >= 3.9 && Number(mixStream.duration) <= 4.1,
+      `Unexpected mix duration: ${mixStream.duration}`);
+    const mixPcm = execFileSync('ffmpeg', ['-v','error','-i',mixOutput,'-f','s16le','-ac','2','-ar','44100','pipe:1']);
+    assert(mixPcm.length > 100000, 'Mixdown decoded to too few PCM bytes');
+    let mixPeak=0;for(let i=0;i+1<mixPcm.length;i+=2)mixPeak=Math.max(mixPeak,Math.abs(mixPcm.readInt16LE(i)));
+    assert(mixPeak>100,'Rendered mixdown is silent');
+
     await page.evaluate(() => {
       activeTranscript = { words: [
         { text: 'timeline', start: 0.35, end: 1.4 },
@@ -198,7 +221,7 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     console.log(JSON.stringify({
       result: 'PASS', sourceDurationSeconds: sourceDuration,
       decodedAudioDurationSeconds: audioDuration, decodedVideoDurationSeconds: videoDuration,
-      audioRms: Number(rms.toFixed(2)), audioPeak: peak, browserPlaybackSeconds, fileBytes: fs.statSync(output).size,
+      audioRms: Number(rms.toFixed(2)), audioPeak: peak, browserPlaybackSeconds, fileBytes: fs.statSync(output).size, mixWavBytes: fs.statSync(mixOutput).size, mixPeak,
       streams: streams.map(stream => stream.codec_type + ':' + stream.codec_name),
       timeline: 'clip added', browserRuntimeErrors: pageErrors.length
     }, null, 2));
