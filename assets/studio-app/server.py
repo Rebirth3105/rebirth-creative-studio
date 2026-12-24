@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pathlib import Path
 from provider_adapters import build_provider_registry
-from auth_routes import router as auth_router, get_current_user, get_auth_db, require_csrf, _rate_limit
+from auth_routes import router as auth_router, get_current_user, require_csrf, _rate_limit
 from projects import router as projects_router
 from jobs import router as jobs_router
 from assets import router as assets_router
@@ -219,7 +219,6 @@ async def render_video(
     request: Request,
     files: list[UploadFile] = File(...),
     user=Depends(get_current_user),
-    db=Depends(get_auth_db),
 ):
     require_csrf(request)
     _rate_limit(request, "ffmpeg-render", limit=3, window=3600)
