@@ -690,22 +690,55 @@ $('playAll').onclick=()=>startProjectPlayback(projectPlayback.offset||0).catch(e
 $('stopAudio').onclick=()=>{stopProjectPlayback();setStatus('audioStatus','Stopped');};
 
 $('exportWav').onclick=async()=>{
-    const x=audioItems[0];
-    if(!x)return;
-
+    if(!audioItems.length){setStatus('audioStatus','Import at least one audio track before exporting.');return;}
+    const button=$('exportWav');button.disabled=true;
     try{
-        const ctx=new (window.AudioContext||window.webkitAudioContext)();
-        const ab=await (x.blob||x.file).arrayBuffer();
-        const decoded=await ctx.decodeAudioData(ab);
-        const wav=audioBufferToWav(decoded);
-
-        downloadBlob(new Blob([wav],{type:'audio/wav'}),`${x.name.replace(/\.[^.]+$/,'')}.wav`);
-        await ctx.close();
-        setStatus('audioStatus','Exported first selected track as WAV.');
-
+        const sampleRate=44100,maxDuration=180;
+        const total=projectDuration();
+        if(!Number.isFinite(total)||total<=0||total>maxDuration)throw Error('Mix export supports project timelines up to 3 minutes per render.');
+        if(audioItems.length>16)throw Error('Mix export supports up to 16 audio tracks at once.');
+        const soloExists=audioItems.some(x=>x.solo);
+        const decodedTracks=[];
+        const decodeContext=new (window.AudioContext||window.webkitAudioContext)({sampleRate});
+        try{
+            for(const item of audioItems){
+                let bytes;
+                if(item.blob instanceof Blob)bytes=await item.blob.arrayBuffer();
+                else if(item.file instanceof Blob)bytes=await item.file.arrayBuffer();
+                else{
+                    const response=await fetch(item.url,{credentials:'same-origin'});
+                    if(!response.ok)throw Error('Could not retrieve source audio '+item.name+' ('+response.status+').');
+                    bytes=await response.arrayBuffer();
+                }
+                const buffer=await decodeContext.decodeAudioData(bytes);
+                decodedTracks.push({item,buffer});
+            }
+        }finally{await decodeContext.close();}
+        const frames=Math.ceil(total*sampleRate);
+        if(frames*2*4>256*1024*1024)throw Error('Estimated mix memory exceeds the 256 MiB safety limit.');
+        const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+        if(!Offline)throw Error('Offline audio rendering is not supported by this browser.');
+        const offline=new Offline(2,frames,sampleRate);
+        decodedTracks.forEach(({item,buffer})=>{
+            if(item.muted||(soloExists&&!item.solo))return;
+            const offset=Math.max(0,Number(item.startOffset)||0);
+            if(offset>=total)return;
+            const source=offline.createBufferSource();source.buffer=buffer;
+            const gain=offline.createGain();gain.gain.value=Math.max(0,Math.min(1.5,Number(item.gain??1)));
+            const pan=offline.createStereoPanner();pan.pan.value=Math.max(-1,Math.min(1,Number(item.pan)||0));
+            source.connect(gain);gain.connect(pan);pan.connect(offline.destination);
+            const clipDuration=Math.min(buffer.duration,total-offset);
+            if(clipDuration>0)source.start(offset,0,clipDuration);
+        });
+        setStatus('audioStatus','Rendering synchronized mix…');
+        const rendered=await offline.startRendering();
+        const wav=audioBufferToWav(rendered);
+        const name=(project.name||'rebirth-project').replace(/[^a-z0-9-_]+/gi,'-').replace(/^-+|-+$/g,'')||'rebirth-project';
+        downloadBlob(new Blob([wav],{type:'audio/wav'}),name+'-mix.wav');
+        setStatus('audioStatus','Exported '+decodedTracks.length+' synchronized tracks as a stereo 44.1 kHz, 16-bit PCM WAV mix.');
     }catch(e){
-        setStatus('audioStatus','WAV export failed: '+e.message);
-    }
+        setStatus('audioStatus','Mix export failed: '+e.message);
+    }finally{button.disabled=false;}
 };
 
 function audioBufferToWav(buffer){
