@@ -23,6 +23,14 @@ class StorageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_upload("source_audio", "audio/mpeg", 600 * 1024 * 1024)
 
+    def test_source_image_upload_requires_jpeg_or_png_within_provider_limit(self):
+        self.assertEqual(validate_upload("source_image", "image/jpeg", 1024), "jpg")
+        self.assertEqual(validate_upload("source_image", "image/png", 1024), "png")
+        with self.assertRaisesRegex(ValueError, "Source images must be JPEG or PNG"):
+            validate_upload("source_image", "image/webp", 1024)
+        with self.assertRaisesRegex(ValueError, "Source images must be JPEG or PNG"):
+            validate_upload("source_image", "image/jpeg", 17 * 1024 * 1024)
+
     def test_object_key_is_generated_and_owner_scoped(self):
         owner = str(uuid.uuid4())
         project = str(uuid.uuid4())
