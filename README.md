@@ -31,7 +31,7 @@ These are implementation foundations, not production proof. No real provider gen
 - Speech synthesis is not used as a substitute for melodic singing.
 - No isolated singing-vocal adapter, native multitrack stems, source separation, speech synthesis, image-to-video, audio-to-video, transcription/alignment, full DSP mixing/mastering, or verified MP3 export is implemented.
 - Cloud project saves currently persist project manifests and lyrics only. Original audio/video media remains local; authenticated upload and consent endpoints are not implemented.
-- Provider job endpoints are present in the feature branch but are not yet connected to the complete Lyrics Studio and Video Editor generation controls.
+- Lyrics Studio and Video Editor now include cost-confirmed controls for real AI lyrics, instrumental/full-song generation, and Runway text-to-video jobs. They remain unavailable until provider credentials, pricing, database, Redis, and private S3 are configured.
 - The existing FFmpeg render remains synchronous and is not yet a durable background render job.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md), [provider research and licensing notes](docs/PROVIDER-RESEARCH.md), [authentication and API configuration](docs/AUTHENTICATION.md), and [server-side environment placeholders](assets/studio-app/.env.example).
