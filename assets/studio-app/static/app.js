@@ -1260,6 +1260,7 @@ let activeMusicJobId=null;
 let activeTextVideoJobId=null;
 let activeImageVideoJobId=null;
 let currentImageConsentPolicy=null;
+let activeImageConsentId=null;
 
 async function loadProviderJobs(){
     const container=$('cloudJobs');
@@ -1648,7 +1649,7 @@ async function uploadImageToCloud(){
     if(!$('imageVideoUploadRights').checked){status.textContent='Confirm your rights or permission to store this image.';return;}
     const mime=file.type.toLowerCase();
     if(!['image/jpeg','image/png'].includes(mime)){status.textContent='Only JPEG and PNG source images are accepted for this workflow.';return;}
-    if(file.size>20*1024*1024){status.textContent='Choose an image no larger than 20 MiB.';return;}
+    if(file.size>16*1024*1024){status.textContent='Choose an image no larger than 16 MiB for Runway.';return;}
     button.disabled=true;
     try{
         const saved=await saveCloudProject();
@@ -1686,6 +1687,8 @@ $('loadImageConsentPolicy').onclick=async()=>{
         $('imageConsentRights').checked=false;$('imageConsentAuthorize').checked=false;
         const existing=await studioApi('/api/assets/consents?asset_id='+encodeURIComponent(assetId));
         const active=(existing.consents||[]).find(x=>x.provider===policy.provider&&x.purpose==='image_to_video'&&!x.revoked_at);
+        activeImageConsentId=active?.id||null;
+        $('revokeImageConsent').hidden=!activeImageConsentId;
         status.textContent=active?'Active image-specific consent already exists for this asset.':'Review the disclosure and grant consent before any image is transferred.';
         $('grantImageConsent').disabled=!!active;
     }catch(error){currentImageConsentPolicy=null;$('imageConsentDetails').hidden=true;status.textContent='Image processing unavailable: '+error.message;}
@@ -1700,8 +1703,18 @@ $('grantImageConsent').onclick=async()=>{
             asset_id:assetId,provider:policy.provider,purpose:policy.purpose,
             consent_text_version:policy.consent_text_version,rights_confirmed:true,authorize_external_processing:true
         })});
+        activeImageConsentId=result.id;
+        $('revokeImageConsent').hidden=false;
         status.textContent='Consent recorded for '+result.provider+', this exact source image and image-to-video purpose. No image has been transferred.';
     }catch(error){status.textContent='Consent was not recorded: '+error.message;button.disabled=false;}
+};
+$('revokeImageConsent').onclick=async()=>{
+    if(!activeImageConsentId)return;
+    try{
+        await studioApi('/api/assets/consents/'+encodeURIComponent(activeImageConsentId)+'/revoke',{method:'POST'});
+        activeImageConsentId=null;$('revokeImageConsent').hidden=true;$('grantImageConsent').disabled=false;
+        $('imageConsentStatus').textContent='Image consent revoked. Future submissions for this exact image/provider/purpose will be denied.';
+    }catch(error){$('imageConsentStatus').textContent='Consent revocation failed: '+error.message;}
 };
 async function generateImageVideo(){
     const button=$('generateImageVideo'),status=$('imageVideoStatus'),assetId=$('imageVideoSourceAsset').value;
