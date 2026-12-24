@@ -171,11 +171,15 @@ async def transcribe_audio(
         raise HTTPException(503, "Speech provider credentials are not configured.")
     storage = S3MediaStorage()
     try:
-        stored = storage.put_bytes(str(user.id), str(project.id), "speech_audio",
-                                   "audio/mpeg" if content_type == "audio/mp3" else ("audio/wav" if content_type == "audio/x-wav" else content_type),
-                                   audio)
-    except RuntimeError:
-        raise HTTPException(503, "Private media storage is not configured.")
+        stored = storage.put_bytes(
+            str(user.id), str(project.id), "speech_audio",
+            "audio/mpeg" if content_type == "audio/mp3" else (
+                "audio/wav" if content_type == "audio/x-wav" else content_type
+            ),
+            audio,
+        )
+    except Exception:
+        raise HTTPException(503, "Private media storage is not configured or available.")
     asset = Asset(
         owner_id=user.id, project_id=project.id, kind="speech_audio",
         storage_key=stored["storage_key"], mime_type=stored["mime_type"],
@@ -184,20 +188,30 @@ async def transcribe_audio(
     )
     db.add(asset)
     db.flush()
-    result = await _provider_post(
-        "/speech-to-text",
-        data={"model_id": "scribe_v2", "timestamps_granularity": "word"},
-        audio=audio, filename=filename, content_type=content_type,
-    )
-    text = str(result.get("text") or "").strip()
-    if not text or len(text) > MAX_TRANSCRIPT_TEXT or not result.get("words"):
-        db.rollback()
-        raise HTTPException(502, "Speech provider returned an empty or oversized transcript.")
     try:
+        result = await _provider_post(
+            "/speech-to-text",
+            data={"model_id": "scribe_v2", "timestamps_granularity": "word"},
+            audio=audio, filename=filename, content_type=content_type,
+        )
+        text = str(result.get("text") or "").strip()
+        if not text or len(text) > MAX_TRANSCRIPT_TEXT or not result.get("words"):
+            raise ValueError("Speech provider returned an empty transcript or no word timings.")
         words = _validate_words(result.get("words") or [])
+    except HTTPException:
+        db.rollback()
+        try:
+            storage.delete(stored["storage_key"])
+        except Exception:
+            pass
+        raise
     except ValueError:
         db.rollback()
-        raise HTTPException(502, "Speech provider returned invalid word timestamps.")
+        try:
+            storage.delete(stored["storage_key"])
+        except Exception:
+            pass
+        raise HTTPException(502, "Speech provider returned invalid transcript data.")
     row = Transcript(
         owner_id=user.id, project_id=project.id, asset_id=asset.id,
         provider="elevenlabs", model="scribe_v2", text=text,
@@ -263,9 +277,13 @@ async def align_transcript(transcript_id: str, request: Request,
     if asset is None:
         raise HTTPException(404, "Source audio asset not found.")
     try:
-        audio = S3MediaStorage().client.get_object(
-            Bucket=S3MediaStorage().config.bucket, Key=asset.storage_key
-        )["Body"].read(MAX_MEDIA_BYTES + 1)
+        storage = S3MediaStorage()
+        response = storage.client.get_object(Bucket=storage.config.bucket, Key=asset.storage_key)
+        body = response["Body"]
+        try:
+            audio = body.read(MAX_MEDIA_BYTES + 1)
+        finally:
+            body.close()
     except Exception:
         raise HTTPException(503, "Private source audio could not be retrieved.")
     if not audio or len(audio) > MAX_MEDIA_BYTES:
