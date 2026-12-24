@@ -548,6 +548,33 @@ function renderProjectInfo(){
     $('projectInfo').append(note);
 }
 
+/* LIVE PROVIDER STATUS — no secrets are returned by the backend */
+
+async function loadCapabilities(){
+    const container=$('aiCapabilities');
+    if(!container)return;
+    try{
+        const response=await fetch('/api/capabilities',{headers:{'Accept':'application/json'}});
+        if(!response.ok)throw Error('Provider status endpoint returned '+response.status);
+        const data=await response.json();
+        container.innerHTML='';
+        for(const item of (data.capabilities||[])){
+            const row=document.createElement('div');
+            row.className='capability-row';
+            const name=document.createElement('span');
+            name.textContent=item.capability.replaceAll('_',' ');
+            const state=document.createElement('b');
+            state.textContent=item.state.replaceAll('_',' ');
+            state.title=item.message||'';
+            row.append(name,state);
+            container.append(row);
+        }
+        if(!container.children.length)container.textContent='No provider capabilities reported.';
+    }catch(error){
+        container.textContent='Provider status unavailable: '+error.message;
+    }
+}
+
 /* RESTORE SAVED PROJECT */
 
-loadLocal();
+loadLocal();\nloadCapabilities();
