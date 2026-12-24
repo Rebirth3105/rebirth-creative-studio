@@ -133,8 +133,8 @@ def _consent_disclosure(provider: str, purpose: str = CONSENT_PURPOSE) -> dict[s
             "consent_text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
 
 
-def create_provider_source_url(asset_id: uuid.UUID | str, expires_seconds: int = 900) -> str:
-    """Create a short-lived bearer URL that supports both HEAD and GET.
+def create_provider_source_url(asset_id: uuid.UUID | str, consent_id: uuid.UUID | str, expires_seconds: int = 900) -> str:
+    """Create a short-lived consent-bound URL that supports both HEAD and GET.
 
     S3 presigned GET URLs are not guaranteed to accept the HEAD request Runway
     performs before downloading an input. This application proxy validates a
@@ -148,17 +148,18 @@ def create_provider_source_url(asset_id: uuid.UUID | str, expires_seconds: int =
         raise RuntimeError("AUTH_SECRET_KEY must be configured before external provider media transfer is enabled.")
     parsed_asset_id = uuid.UUID(str(asset_id))
     expires = int(time.time()) + min(max(int(expires_seconds), 60), 900)
-    message = f"{parsed_asset_id}:{expires}".encode("utf-8")
+    parsed_consent_id = uuid.UUID(str(consent_id))
+    message = f"{parsed_asset_id}:{parsed_consent_id}:{expires}".encode("utf-8")
     signature = hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
-    return f"{base_url}/api/assets/provider-media/{parsed_asset_id}?expires={expires}&signature={signature}"
+    return f"{base_url}/api/assets/provider-media/{parsed_asset_id}?consent_id={parsed_consent_id}&expires={expires}&signature={signature}"
 
 
 @router.api_route("/provider-media/{asset_id}", methods=["GET", "HEAD"])
 def serve_provider_source_media(
-    asset_id: str, request: Request, expires: int = Query(...), signature: str = Query(...),
+    asset_id: str, request: Request, consent_id: str, expires: int = Query(...), signature: str = Query(...),
     db: Session = Depends(get_auth_db),
 ):
-    """Serve one temporary, consent-authorized image to the external provider."""
+    """Serve one temporary image only while its exact provider consent remains active."""
     try:
         parsed_id = uuid.UUID(asset_id)
     except ValueError:
@@ -167,8 +168,12 @@ def serve_provider_source_media(
     secret = os.getenv("AUTH_SECRET_KEY", "").strip()
     if not secret or expires < now or expires > now + 900:
         raise HTTPException(403, "Provider media URL is expired or invalid.")
+    try:
+        parsed_consent_id = uuid.UUID(consent_id)
+    except ValueError:
+        raise HTTPException(403, "Provider media URL is expired or invalid.")
     expected = hmac.new(
-        secret.encode("utf-8"), f"{parsed_id}:{expires}".encode("utf-8"), hashlib.sha256,
+        secret.encode("utf-8"), f"{parsed_id}:{parsed_consent_id}:{expires}".encode("utf-8"), hashlib.sha256,
     ).hexdigest()
     if not hmac.compare_digest(expected, signature):
         raise HTTPException(403, "Provider media URL is expired or invalid.")
@@ -177,6 +182,14 @@ def serve_provider_source_media(
     ).first()
     if asset is None or asset.mime_type not in {"image/jpeg", "image/png"} or asset.size_bytes > 16 * 1024 * 1024:
         raise HTTPException(404, "Eligible source image not found.")
+    consent = db.query(ConsentRecord).filter(
+        ConsentRecord.id == parsed_consent_id, ConsentRecord.asset_id == parsed_id,
+        ConsentRecord.owner_id == asset.owner_id, ConsentRecord.provider == "runway",
+        ConsentRecord.purpose == IMAGE_CONSENT_PURPOSE,
+        ConsentRecord.rights_confirmed.is_(True), ConsentRecord.revoked_at.is_(None),
+    ).first()
+    if consent is None:
+        raise HTTPException(403, "Image-processing consent is no longer active.")
     try:
         storage = S3MediaStorage()
         head = storage.head(asset.storage_key)
