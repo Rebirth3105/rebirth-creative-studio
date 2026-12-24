@@ -7,6 +7,7 @@ from providers import ProviderRegistry
 from adapters.elevenlabs_music import ElevenLabsMusicAdapter
 from adapters.openai_lyrics import OpenAIResponsesLyricsAdapter
 from adapters.runway_video import RunwayTextToVideoAdapter
+from adapters.elevenlabs_transcription import ElevenLabsTranscriptionAdapter
 
 
 def build_provider_registry() -> ProviderRegistry:
@@ -17,6 +18,9 @@ def build_provider_registry() -> ProviderRegistry:
     )
     if configured:
         registry.register(ElevenLabsMusicAdapter())
+    if (os.getenv('AI_TRANSCRIPTION_API_KEY', '').strip()
+            or os.getenv('ELEVENLABS_API_KEY', '').strip()):
+        registry.register(ElevenLabsTranscriptionAdapter())
     if os.getenv("AI_VIDEO_API_KEY", "").strip() or os.getenv("RUNWAYML_API_SECRET", "").strip():
         registry.register(RunwayTextToVideoAdapter())
     if os.getenv("AI_LYRICS_API_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip():
