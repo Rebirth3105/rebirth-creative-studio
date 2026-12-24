@@ -36,9 +36,16 @@ This is an initial architecture-selection review, not a claim that any provider 
 - Current Render Docker image is a Python 3.11 web container with FFmpeg. It does not provision GPU, model weights, PostgreSQL, Redis, object storage, or workers.
 - Large model inference should run on a separately provisioned GPU worker or hosted inference API. The web service should orchestrate jobs and store metadata only.
 
+### Runway PixVerse V7
+- The branch implements `RunwayTextToVideoAdapter` using the official `POST /v1/text_to_video`, `GET /v1/tasks/{id}`, and `DELETE /v1/tasks/{id}` task lifecycle.
+- PixVerse V7 supports 3–60 second text-to-video clips at 480p, 720p, 1080p, and 2K. Native audio can be disabled so the studio can add the user's song later.
+- Current Runway Dev pricing is 3.552 credits/sec at 480p, 7.104 at 720p, 14.208 at 1080p, and 26.64 at 2K. Credits cost $0.01 each. A 5-second 720p clip estimates to 36 credits ($0.36). New Runway API projects currently require at least a $10 credit purchase.
+- The adapter checks the user's stored cost approval against its local estimate before submitting. It stores the task ID, polls no more frequently than the worker's five-second minimum, uses only provider-reported progress, downloads the completed MP4 from an allowlisted HTTPS host, and stores it in private S3.
+- Runway cancellation does not guarantee that running compute stops or that credits are refunded. Image-to-video and audio-to-video are not implemented by this adapter.
+
 ## Implemented adapter boundary
 
-The branch now contains `adapters/elevenlabs_music.py`. It calls the official `POST /v1/music` endpoint, uses `music_v2_5` composition plans for lyric-led full songs, forces instrumental mode for instrumental requests, validates section durations and singing directions, and writes returned audio to a private S3 bucket before marking the job complete. The worker refuses provider execution unless an estimated cost and explicit approval timestamp are stored. It does not support isolated vocal-only generation; that capability remains unavailable. No API request has been sent from this environment because no credentials or cost approval were provided.
+The branch now contains `adapters/elevenlabs_music.py` and `adapters/runway_video.py`. ElevenLabs calls the official `POST /v1/music` endpoint, uses `music_v2_5` composition plans for lyric-led full songs, forces instrumental mode for instrumental requests, validates section durations and singing directions, and writes returned audio to private S3. Runway calls the official text-to-video endpoint, persists the asynchronous task ID, polls provider status, and stores completed MP4 output in private S3. The worker refuses provider execution unless an estimated cost and explicit approval timestamp are stored. The ElevenLabs adapter does not support isolated vocal-only generation; that capability remains unavailable. No paid generation request has been sent from this environment because no credentials or cost approval were provided.
 
 ## Integration decisions
 1. Keep singing and speech as separate capabilities and adapters.
