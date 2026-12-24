@@ -255,7 +255,7 @@ def cancel_job(job_id: str, request: Request, user: User = Depends(get_current_u
         raise HTTPException(404, "Job not found.")
     row = db.query(ProviderJobRecord).filter(
         ProviderJobRecord.id == parsed_id, ProviderJobRecord.owner_id == user.id
-    ).first()
+    ).with_for_update().first()
     if row is None:
         raise HTTPException(404, "Job not found.")
     if row.state in TERMINAL_STATES:
