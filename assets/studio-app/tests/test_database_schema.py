@@ -12,7 +12,9 @@ class DatabaseSchemaTests(unittest.TestCase):
             "users", "user_sessions", "projects", "project_revisions", "assets", "lyrics_revisions",
             "provider_jobs", "consent_records", "usage_records", "export_records", "transcripts",
         }
-        self.assertEqual(set(Base.metadata.tables), expected)\n        self.assertIn("owner_id", Transcript.__table__.c)\n        self.assertIn("words_json", Transcript.__table__.c)
+        self.assertEqual(set(Base.metadata.tables), expected)
+        self.assertIn("owner_id", Transcript.__table__.c)
+        self.assertIn("words_json", Transcript.__table__.c)
 
     def test_project_revisions_are_immutable_and_versioned(self):
         from models import Project, ProjectRevision
