@@ -30,7 +30,7 @@ These are implementation foundations, not production proof. No real provider gen
 - Runway PixVerse V7 supports the implemented asynchronous text-to-video adapter. No real generated video has been tested in this environment.
 - Speech synthesis is not used as a substitute for melodic singing.
 - No isolated singing-vocal adapter, native multitrack stems, source separation, speech synthesis, image-to-video, audio-to-video, transcription/alignment, full DSP mixing/mastering, or verified MP3 export is implemented.
-- Cloud project manifests persist lyrics and metadata. The feature branch now supports authenticated direct-to-private-S3 upload intents, verified completion, per-user storage quota, and signed downloads when a bucket is configured. External-provider consent and asset deletion are not yet implemented.
+- Cloud project manifests persist lyrics and metadata. The feature branch now supports authenticated direct-to-private-S3 upload intents, verified completion, auditable rights confirmation, per-user storage quota, and signed downloads when a bucket is configured. External-provider consent and asset deletion are not yet implemented.
 - Lyrics Studio and Video Editor now include cost-confirmed controls for real AI lyrics, instrumental/full-song generation, and Runway text-to-video jobs. They remain unavailable until provider credentials, pricing, database, Redis, and private S3 are configured.
 - The existing FFmpeg render remains synchronous and is not yet a durable background render job.
 
