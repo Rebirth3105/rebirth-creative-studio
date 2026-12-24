@@ -1150,3 +1150,66 @@ $('cancelTextVideo').onclick=async()=>{
         await loadProviderJobs();
     }catch(error){$('textVideoStatus').textContent='Cancellation not confirmed: '+error.message;}
 };
+
+
+async function uploadImportedAudioToCloud(){
+    const status=$('cloudAudioStatus');
+    const button=$('uploadAudioCloud');
+    if(!$('cloudAudioRights').checked){
+        status.textContent='Confirm that you have rights or permission to store these audio files.';
+        return;
+    }
+    if(!audioItems.length||audioItems.some(item=>!item.file)){
+        status.textContent='Import one or more audio files before uploading.';
+        return;
+    }
+    button.disabled=true;
+    try{
+        const saved=await saveCloudProject();
+        if(!saved||!project.cloudId)throw Error('Sign in and save this project to the cloud before uploading.');
+        const uploaded=[];
+        for(let index=0;index<audioItems.length;index++){
+            const file=audioItems[index].file;
+            const extension=String(file.name||'').toLowerCase().split('.').pop();
+            const mime=file.type||({mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',mp4:'audio/mp4',webm:'audio/webm'}[extension]||'');
+            if(!['audio/mpeg','audio/wav','audio/x-wav','audio/mp4','audio/webm'].includes(mime)){
+                throw Error('Unsupported audio format for '+file.name+'. Use MP3, WAV, M4A or WebM.');
+            }
+            status.textContent='Preparing private upload '+(index+1)+' of '+audioItems.length+': '+file.name;
+            const intent=await studioApi('/api/assets/upload-intents',{
+                method:'POST',
+                body:JSON.stringify({
+                    project_id:project.cloudId,
+                    kind:'source_audio',
+                    content_type:mime,
+                    size_bytes:file.size
+                })
+            });
+            const form=new FormData();
+            Object.entries(intent.upload.fields||{}).forEach(([key,value])=>form.append(key,value));
+            form.append('file',file,file.name);
+            const response=await fetch(intent.upload.url,{method:'POST',body:form,credentials:'omit'});
+            if(!response.ok)throw Error('Private object upload failed with HTTP '+response.status+'.');
+            status.textContent='Verifying uploaded file '+(index+1)+' of '+audioItems.length+'…';
+            const verified=await studioApi('/api/assets/'+encodeURIComponent(intent.asset_id)+'/complete',{method:'POST'});
+            uploaded.push({
+                id:verified.id,
+                kind:verified.kind,
+                fileName:file.name,
+                mimeType:verified.mime_type,
+                sizeBytes:verified.size_bytes
+            });
+        }
+        project.sourceAssets=project.sourceAssets||[];
+        project.sourceAssets.push(...uploaded);
+        persist();
+        const cloudSaved=await saveCloudProject();
+        status.textContent=cloudSaved
+            ?uploaded.length+' source audio file(s) uploaded, verified and linked to the cloud project. They were not sent to an AI provider.'
+            :uploaded.length+' source audio file(s) were uploaded and verified; cloud manifest update failed.';
+        $('cloudAudioRights').checked=false;
+    }catch(error){
+        status.textContent='Cloud audio upload failed: '+error.message;
+    }finally{button.disabled=false;}
+}
+$('uploadAudioCloud').onclick=uploadImportedAudioToCloud;
