@@ -176,7 +176,7 @@ def _check_budget(owner_id: uuid.UUID, amount: Decimal, db: Session) -> None:
 
 
 def _ensure_media_storage(capability: Capability) -> None:
-    if capability not in {Capability.INSTRUMENTAL, Capability.FULL_SONG, Capability.TEXT_TO_VIDEO}:
+    if capability not in {Capability.INSTRUMENTAL, Capability.FULL_SONG, Capability.TEXT_TO_VIDEO, Capability.SPEECH}:
         return
     raw_quota = os.getenv("MAX_USER_STORAGE_BYTES", "").strip()
     if not raw_quota:
@@ -201,6 +201,11 @@ def _storage_reservation(capability: Capability, payload: dict[str, Any]) -> int
         if duration_ms <= 0:
             raise HTTPException(422, "A valid output duration is required for storage reservation.")
         return min(500 * 1024 * 1024, 2 * 1024 * 1024 + duration_ms * 64)
+    if capability == Capability.SPEECH:
+        text = str(payload.get("text") or "")
+        if not text:
+            raise HTTPException(422, "Speech text is required for storage reservation.")
+        return min(100 * 1024 * 1024, 1024 * 1024 + len(text) * 4096)
     if capability == Capability.TEXT_TO_VIDEO:
         duration = int(payload.get("duration", 0))
         resolution = str(payload.get("resolution", "720p")).lower()
