@@ -309,6 +309,25 @@ class ExternalMediaConsentTests(unittest.IsolatedAsyncioTestCase):
                 require_external_media_consent(db, owner, audio, "runway", IMAGE_CONSENT_PURPOSE)
             self.assertEqual(wrong_media.exception.status_code, 404)
 
+    async def test_image_to_video_job_estimate_is_blocked_without_exact_consent(self):
+        with self.factory() as db:
+            image = Asset(
+                owner_id=self.user.id, project_id=self.project_id,
+                kind="source_image", storage_key="users/private/image.jpg",
+                mime_type="image/jpeg", size_bytes=2048,
+                sha256="f" * 64, status="READY",
+            )
+            db.add(image); db.commit(); image_id = image.id
+            owner = db.query(User).filter_by(id=self.user.id).one()
+            body = JobEstimateRequest(
+                project_id=str(self.project_id), provider="runway",
+                capability="image_to_video",
+                payload={"source_asset_id": str(image_id), "promptText": "slow camera move", "duration": 5, "ratio": "1280:720"},
+            )
+            with self.assertRaises(HTTPException) as blocked:
+                await _estimate(body, owner, db)
+            self.assertEqual(blocked.exception.status_code, 403)
+
     async def test_worker_submits_image_proxy_only_after_exact_consent(self):
         with self.factory() as db:
             image = Asset(
