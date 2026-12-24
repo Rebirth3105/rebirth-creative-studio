@@ -82,26 +82,44 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     await download.saveAs(output);
     assert(fs.statSync(output).size > 5000, 'Recorded WebM is unexpectedly small');
 
+    // MediaRecorder WebM is commonly emitted as a live/streaming WebM without
+    // a Segment Duration element. ffprobe may therefore report format.duration
+    // as N/A even though the media decodes correctly. Measure decoded PCM and
+    // decoded video frames instead of trusting container duration metadata.
     const probe = JSON.parse(execFileSync('ffprobe', [
-      '-v', 'error', '-show_entries', 'stream=codec_type,codec_name',
-      '-show_entries', 'format=duration', '-of', 'json', output
+      '-v', 'error', '-count_frames',
+      '-show_entries', 'stream=codec_type,codec_name,nb_read_frames,r_frame_rate',
+      '-of', 'json', output
     ], { encoding: 'utf8' }));
-    const types = new Set((probe.streams || []).map(stream => stream.codec_type));
-    assert(types.has('video'), 'WebM is missing its video stream');
-    assert(types.has('audio'), 'WebM is missing its audio stream');
+    const streams = probe.streams || [];
+    const audioStream = streams.find(stream => stream.codec_type === 'audio');
+    const videoStream = streams.find(stream => stream.codec_type === 'video');
+    assert(audioStream, 'WebM is missing its audio stream');
+    assert(videoStream, 'WebM is missing its video stream');
     const pcm = execFileSync('ffmpeg', [
       '-v', 'error', '-i', output, '-map', '0:a:0', '-f', 's16le', '-ac', '1', '-ar', '16000', 'pipe:1'
     ]);
     assert(pcm.length > 16000, 'Recorded audio stream decoded to too few PCM samples');
     let squareSum = 0;
+    let peak = 0;
     for (let i = 0; i + 1 < pcm.length; i += 2) {
       const sample = pcm.readInt16LE(i);
       squareSum += sample * sample;
+      peak = Math.max(peak, Math.abs(sample));
     }
-    const rms = Math.sqrt(squareSum / (pcm.length / 2));
+    const sampleCount = pcm.length / 2;
+    const rms = Math.sqrt(squareSum / sampleCount);
+    const audioDuration = sampleCount / 16000;
     assert(rms > 100, `Recorded audio is effectively silent (RMS: ${rms.toFixed(2)})`);
-    const duration = Number(probe.format.duration);
-    assert(duration >= 1.0 && duration <= 3.5, `Unexpected recorded duration: ${duration}`);
+    assert(peak < 32760, `Recorded audio is clipping (peak: ${peak})`);
+    assert(audioDuration >= 1.0 && audioDuration <= 3.5, `Unexpected decoded audio duration: ${audioDuration}`);
+    const [fpsNumerator, fpsDenominator] = String(videoStream.r_frame_rate || '30/1').split('/').map(Number);
+    const fps = fpsDenominator ? fpsNumerator / fpsDenominator : 30;
+    const videoFrames = Number(videoStream.nb_read_frames);
+    assert(Number.isFinite(videoFrames) && videoFrames > 0, 'Recorded video contains no decodable frames');
+    const videoDuration = videoFrames / (fps || 30);
+    assert(Math.abs(videoDuration - audioDuration) <= 0.75,
+      `Audio/video duration drift exceeds tolerance (audio ${audioDuration.toFixed(2)}s, video ${videoDuration.toFixed(2)}s)`);
 
     const timelineText = await page.locator('#videoTracks').innerText();
     assert(timelineText.includes('visualizer'), 'Recorded clip was not added to the Video Editor timeline');
@@ -109,8 +127,9 @@ function makeWav(seconds = 4, sampleRate = 44100) {
 
     console.log(JSON.stringify({
       result: 'PASS', sourceDurationSeconds: sourceDuration,
-      recordedDurationSeconds: duration, fileBytes: fs.statSync(output).size,
-      streams: probe.streams.map(stream => stream.codec_type + ':' + stream.codec_name),
+      decodedAudioDurationSeconds: audioDuration, decodedVideoDurationSeconds: videoDuration,
+      audioRms: Number(rms.toFixed(2)), audioPeak: peak, fileBytes: fs.statSync(output).size,
+      streams: streams.map(stream => stream.codec_type + ':' + stream.codec_name),
       timeline: 'clip added', browserRuntimeErrors: pageErrors.length
     }, null, 2));
   } finally {
