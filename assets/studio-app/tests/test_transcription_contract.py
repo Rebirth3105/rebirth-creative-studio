@@ -1,6 +1,9 @@
+import os
 import unittest
+from decimal import Decimal
+from unittest.mock import patch
 
-from transcription import _valid_audio_signature, _validate_words
+from transcription import _valid_audio_signature, _validate_words, _estimate_metered_cost
 from transcription import router
 
 
@@ -45,6 +48,27 @@ class TranscriptionContractTests(unittest.TestCase):
     def test_rejects_malformed_word_entries(self):
         with self.assertRaises(ValueError):
             _validate_words([None])
+
+    def test_transcription_cost_uses_server_duration_rate_and_margin(self):
+        with patch.dict(os.environ, {
+            "ELEVENLABS_STT_COST_PER_MINUTE_USD": "0.20",
+            "AI_COST_ESTIMATE_MARGIN": "1.20",
+        }, clear=True):
+            amount = _estimate_metered_cost(90, "transcribe")
+        self.assertEqual(amount, Decimal("0.3600"))
+
+    def test_alignment_cost_requires_its_own_configured_rate(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(Exception):
+                _estimate_metered_cost(60, "align")
+
+    def test_non_finite_cost_configuration_is_rejected(self):
+        with patch.dict(os.environ, {
+            "ELEVENLABS_STT_COST_PER_MINUTE_USD": "NaN",
+            "AI_COST_ESTIMATE_MARGIN": "1.20",
+        }, clear=True):
+            with self.assertRaises(Exception):
+                _estimate_metered_cost(60, "transcribe")
 
     def test_transcription_routes_are_registered(self):
         paths = {route.path for route in router.routes}
