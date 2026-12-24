@@ -41,6 +41,29 @@ class ProviderCostEstimateTests(unittest.TestCase):
         self.assertEqual(amount, Decimal("0.6000"))
         self.assertEqual(details["duration_seconds"], 60)
 
+
+    def test_full_song_estimate_requires_lyrics_and_singing_plan(self):
+        plan = {
+            "positive_global_styles": ["Afrobeats", "melodic vocal performance"],
+            "negative_global_styles": [],
+            "chunks": [{
+                "text": "I rise again with hope in my heart",
+                "duration_ms": 120000,
+                "positive_styles": ["Afrobeats", "melodic singing", "expressive lead vocals"],
+                "negative_styles": ["spoken voiceover"],
+            }],
+        }
+        with patch.dict(os.environ, {
+            "ELEVENLABS_MUSIC_COST_PER_MINUTE_USD": "0.50",
+            "AI_COST_ESTIMATE_MARGIN": "1.2",
+        }):
+            amount, details = estimate_job_cost("elevenlabs", Capability.FULL_SONG, {
+                "composition_plan": plan,
+                "model_id": "music_v2_5",
+            })
+        self.assertEqual(amount, Decimal("1.2000"))
+        self.assertEqual(details["duration_seconds"], 120)
+
     def test_missing_vendor_pricing_fails_closed(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(RuntimeError):
