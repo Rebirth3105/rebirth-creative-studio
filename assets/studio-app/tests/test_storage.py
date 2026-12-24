@@ -49,6 +49,30 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(client.kwargs["Metadata"]["sha256"], result["sha256"])
         self.assertTrue(result["storage_key"].startswith(f"users/{owner}/"))
 
+
+    def test_put_fileobj_uploads_stream_with_private_encryption(self):
+        import hashlib
+        from io import BytesIO
+        from storage import S3MediaStorage
+
+        class FakeClient:
+            def put_object(self, **kwargs):
+                self.kwargs = kwargs
+
+        body = b"video-bytes"
+        client = FakeClient()
+        storage = S3MediaStorage(
+            config=S3Config(bucket="private-media", region="us-east-1"),
+            client=client,
+        )
+        result = storage.put_fileobj(
+            str(uuid.uuid4()), None, "generated_video", "video/mp4",
+            BytesIO(body), len(body), hashlib.sha256(body).hexdigest(),
+        )
+        self.assertEqual(client.kwargs["ServerSideEncryption"], "AES256")
+        self.assertEqual(client.kwargs["Body"].read(), body)
+        self.assertEqual(result["size_bytes"], len(body))
+
     def test_invalid_owner_and_kind_are_rejected(self):
         with self.assertRaises(ValueError):
             make_object_key("../owner", None, "source_audio", "mp3")
