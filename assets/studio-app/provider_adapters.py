@@ -14,7 +14,7 @@ def build_provider_registry() -> ProviderRegistry:
     registry = ProviderRegistry()
     configured = any(
         os.getenv(name, "").strip()
-        for name in ("ELEVENLABS_API_KEY", "AI_MUSIC_API_KEY", "AI_FULL_SONG_API_KEY", "AI_SPEECH_API_KEY")
+        for name in ("ELEVENLABS_API_KEY", "AI_MUSIC_API_KEY", "AI_FULL_SONG_API_KEY", "AI_SPEECH_API_KEY", "AI_TRANSCRIPTION_API_KEY")
     )
     if configured:
         registry.register(ElevenLabsMusicAdapter())
