@@ -2,6 +2,7 @@ from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from starlette.background import BackgroundTask
 import os
+import logging
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pathlib import Path
@@ -10,6 +11,7 @@ from auth_routes import router as auth_router
 from projects import router as projects_router
 from jobs import router as jobs_router
 from assets import router as assets_router
+from startup_config import validate_startup_configuration
 import tempfile
 import subprocess
 import shutil
@@ -18,6 +20,12 @@ import re
 ROOT = Path(__file__).parent
 
 app = FastAPI(title="REBIRTH Creative Studio")
+
+
+@app.on_event("startup")
+async def validate_runtime_configuration():
+    for warning in validate_startup_configuration():
+        logging.getLogger("rebirth.config").warning(warning)
 
 app.mount(
     "/static",
