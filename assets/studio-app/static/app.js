@@ -250,7 +250,7 @@ let activeTranscript=null;
 function transcriptCsrf(){return csrfValue();}
 async function waitForTranscriptionJob(jobId,status){
     const started=Date.now();let delay=1200;
-    while(Date.now()-started<20*60*1000){
+    while(Date.now()-started<30*60*1000){
         const job=await studioApi('/api/transcriptions/jobs/'+encodeURIComponent(jobId));
         if(job.state==='COMPLETED')return job;
         if(job.state==='FAILED'||job.state==='CANCELLED')throw Error(job.error_message||'Background speech processing failed.');
