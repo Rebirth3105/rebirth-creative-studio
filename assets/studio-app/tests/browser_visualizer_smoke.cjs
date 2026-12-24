@@ -130,6 +130,40 @@ function makeWav(seconds = 4, sampleRate = 44100) {
       'Transcript did not highlight the word active at the current playback position');
     await page.locator('#playAll').click();
 
+    // Verify non-destructive trim, fades and split-at-playhead editing.
+    const sourceBeforeEdit = await page.evaluate(() => audioItems[0].file.size);
+    const clip = page.locator('#audioTracks .audio-timeline-track').first();
+    const setNumeric = async (name, value) => {
+      const input = page.getByRole('spinbutton', { name });
+      await input.fill(String(value));
+      await input.dispatchEvent('change');
+    };
+    await setNumeric('Trim start for visualizer-test-tone.wav', 0.25);
+    await setNumeric('Trim end for visualizer-test-tone.wav', 3.75);
+    await setNumeric('Fade in for visualizer-test-tone.wav', 0.5);
+    await setNumeric('Fade out for visualizer-test-tone.wav', 0.5);
+    await page.locator('#timelineScrubber').evaluate(input => {
+      input.value = '1.5'; input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.getByRole('button', { name: 'Split visualizer-test-tone.wav at playhead' }).click();
+    const editState = await page.evaluate(() => audioItems.map(item => ({
+      name: item.name, trimStart: item.trimStart, trimEnd: item.trimEnd,
+      duration: item.duration, fadeIn: item.fadeIn, fadeOut: item.fadeOut,
+      startOffset: item.startOffset
+    })));
+    assert(editState.length === 3, `Split should create a third clip: ${JSON.stringify(editState)}`);
+    assert(Math.abs(editState[0].trimStart - 0.25) < 0.001 &&
+      Math.abs(editState[0].trimEnd - 1.75) < 0.001 &&
+      Math.abs(editState[0].fadeIn - 0.5) < 0.001,
+      `First split segment did not preserve trim/fade-in: ${JSON.stringify(editState[0])}`);
+    assert(Math.abs(editState[2].trimStart - 1.75) < 0.001 &&
+      Math.abs(editState[2].trimEnd - 3.75) < 0.001 &&
+      Math.abs(editState[2].startOffset - 1.5) < 0.001,
+      `Second split segment has incorrect source/timeline bounds: ${JSON.stringify(editState[2])}`);
+    assert(await page.evaluate(() => audioItems[0].file.size) === sourceBeforeEdit,
+      'Non-destructive edits modified the original source file');
+
+
     await page.locator('[data-view="video"]').click();
     await page.locator('#visualizerAudio').evaluate(audio => new Promise((resolve, reject) => {
       if (Number.isFinite(audio.duration) && audio.duration > 3) return resolve();
