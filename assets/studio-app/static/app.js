@@ -1181,8 +1181,12 @@ async function generateSpeech(){
                 if(duration<=0)throw Error('The generated MP3 could not be decoded by the browser.');
                 audioItems.push({name:file.name,url:activeSpeechAssetUrl,file,blob,duration});
                 renderTracks();persist();
+                project.generatedAssets=project.generatedAssets||[];
+                project.generatedAssets.push({id:current.result_asset_id,kind:'generated_audio',fileName:file.name,mimeType:'audio/mpeg',sizeBytes:blob.size});
+                updateGeneratedAudioButton();
+                const manifestSaved=await saveCloudProject();
                 $('openSpeechInEditor').hidden=false;
-                status.textContent='MP3 retrieved and browser-decoded ('+duration.toFixed(1)+' seconds, '+blob.size+' bytes). Play the preview or open it in Audio Editor.';
+                status.textContent='MP3 retrieved and browser-decoded ('+duration.toFixed(1)+' seconds, '+blob.size+' bytes). '+(manifestSaved?'The asset is linked to this cloud project.':'The media asset is stored, but the project manifest link needs a retry.')+' Play the preview or open it in Audio Editor.';
                 await loadProviderJobs();
                 return;
             }
