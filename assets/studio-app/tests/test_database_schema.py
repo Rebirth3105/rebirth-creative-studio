@@ -3,18 +3,19 @@ import unittest
 from sqlalchemy import UniqueConstraint
 
 from database import normalize_database_url
-from models import Asset, Base, ConsentRecord, LyricsRevision, Project, ProviderJob, UsageRecord, Transcript
+from models import Asset, Base, ConsentRecord, LyricsRevision, Project, ProviderJob, UsageRecord, Transcript, TranscriptionJob
 
 
 class DatabaseSchemaTests(unittest.TestCase):
     def test_all_persistence_tables_are_declared(self):
         expected = {
             "users", "user_sessions", "projects", "project_revisions", "assets", "lyrics_revisions",
-            "provider_jobs", "consent_records", "usage_records", "export_records", "transcripts",
+            "provider_jobs", "consent_records", "usage_records", "export_records", "transcripts", "transcription_jobs",
         }
         self.assertEqual(set(Base.metadata.tables), expected)
         self.assertIn("owner_id", Transcript.__table__.c)
         self.assertIn("words_json", Transcript.__table__.c)
+        self.assertIn("idempotency_key", TranscriptionJob.__table__.c)
 
     def test_project_revisions_are_immutable_and_versioned(self):
         from models import Project, ProjectRevision
