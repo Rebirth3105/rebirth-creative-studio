@@ -15,6 +15,22 @@ from projects import router as projects_router
 
 
 class FakeStorage:
+    def assert_ready(self):
+        return None
+
+    def create_upload_form(self, owner_id, project_id, kind, content_type, size_bytes, expires_seconds=900):
+        return {
+            "key": f"users/{owner_id}/projects/{project_id}/{kind}/upload-test.mp3",
+            "upload": {"url": "https://private-media.example/upload", "fields": {"key": "private"}},
+            "expires_in": 900,
+        }
+
+    def verify_uploaded_object(self, key, expected_size, expected_type):
+        return {"size_bytes": expected_size, "mime_type": expected_type, "sha256": "b" * 64}
+
+    def delete(self, key):
+        return None
+
     def create_download_url(self, key, expires_seconds=300):
         return "https://private-media.example/signed/" + key
 
@@ -50,6 +66,7 @@ class AssetAccessTests(unittest.IsolatedAsyncioTestCase):
             "AUTH_SECRET_KEY": "g" * 48,
             "REGISTRATION_INVITE_CODE": self.INVITE,
             "APP_BASE_URL": "http://testserver",
+            "MAX_USER_STORAGE_BYTES": "2000000",
         })
         self.env.start()
         await self._register(self.owner, "asset-owner@example.com")
@@ -96,6 +113,61 @@ class AssetAccessTests(unittest.IsolatedAsyncioTestCase):
             json={"email": email, "password": self.TEST_PASSWORD, "invite_code": self.INVITE},
         )
         self.assertEqual(response.status_code, 200, response.text)
+
+
+    async def test_upload_intent_requires_owner_quota_and_verified_completion(self):
+        csrf = self.owner.cookies.get("rebirth_csrf")
+        body = {
+            "project_id": self.project_id,
+            "kind": "source_audio",
+            "content_type": "audio/mpeg",
+            "size_bytes": 512,
+        }
+        intent = await self.owner.post(
+            "/api/assets/upload-intents",
+            headers={"X-CSRF-Token": csrf},
+            json=body,
+        )
+        self.assertEqual(intent.status_code, 200, intent.text)
+        asset_id = intent.json()["asset_id"]
+
+        pending_download = await self.owner.get("/api/assets/" + asset_id + "/download")
+        self.assertEqual(pending_download.status_code, 409)
+
+        complete = await self.owner.post(
+            "/api/assets/" + asset_id + "/complete",
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(complete.status_code, 200, complete.text)
+        self.assertEqual(complete.json()["status"], "READY")
+        self.assertEqual(complete.json()["sha256"], "b" * 64)
+
+        download = await self.owner.get("/api/assets/" + asset_id + "/download")
+        self.assertEqual(download.status_code, 200)
+
+        listed = await self.owner.get("/api/assets?project_id=" + self.project_id)
+        self.assertEqual(listed.status_code, 200)
+        self.assertTrue(any(row["id"] == asset_id for row in listed.json()["assets"]))
+
+        denied = await self.other.get("/api/assets/" + asset_id)
+        self.assertEqual(denied.status_code, 404)
+
+    async def test_upload_rejects_unsupported_type_and_excess_storage_quota(self):
+        csrf = self.owner.cookies.get("rebirth_csrf")
+        invalid = await self.owner.post(
+            "/api/assets/upload-intents",
+            headers={"X-CSRF-Token": csrf},
+            json={"project_id": self.project_id, "kind": "source_audio", "content_type": "application/x-msdownload", "size_bytes": 512},
+        )
+        self.assertEqual(invalid.status_code, 422)
+
+        os.environ["MAX_USER_STORAGE_BYTES"] = "100"
+        over_quota = await self.owner.post(
+            "/api/assets/upload-intents",
+            headers={"X-CSRF-Token": csrf},
+            json={"project_id": self.project_id, "kind": "source_audio", "content_type": "audio/mpeg", "size_bytes": 512},
+        )
+        self.assertEqual(over_quota.status_code, 413)
 
     async def test_asset_metadata_and_signed_download_are_owner_protected(self):
         metadata = await self.owner.get("/api/assets/" + self.asset_id)
