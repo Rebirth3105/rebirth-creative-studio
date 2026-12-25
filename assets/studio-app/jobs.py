@@ -19,12 +19,18 @@ from assets import CONSENT_PURPOSE, IMAGE_CONSENT_PURPOSE, require_external_medi
 from pricing import estimate_job_cost
 from provider_adapters import build_provider_registry
 from providers import Capability
-from queueing import enqueue_provider_job
+from queueing import enqueue_provider_job, enqueue_render_job
 from storage import S3MediaStorage
 
 
 router = APIRouter(prefix="/api/jobs", tags=["provider-jobs"])
 TERMINAL_STATES = {"COMPLETED", "FAILED", "CANCELLED"}
+
+
+class RenderCreateRequest(BaseModel):
+    project_id: str
+    asset_ids: list[str] = Field(min_length=1, max_length=12)
+    idempotency_key: str = Field(min_length=8, max_length=160)
 
 
 class JobEstimateRequest(BaseModel):
@@ -347,6 +353,87 @@ def list_jobs(user: User = Depends(get_current_user), db: Session = Depends(get_
         ProviderJobRecord.owner_id == user.id
     ).order_by(ProviderJobRecord.created_at.desc()).limit(100).all()
     return {"jobs": [_safe_result(row) for row in rows]}
+
+
+@router.post("/renders")
+def create_render_job(body: RenderCreateRequest, request: Request,
+                      user: User = Depends(get_current_user),
+                      db: Session = Depends(get_auth_db)):
+    """Create a durable FFmpeg render from already-verified private project assets."""
+    require_csrf(request)
+    _rate_limit(request, "ffmpeg-render-create", limit=5, window=3600)
+    project = _owned_project(body.project_id, user, db)
+
+    parsed_ids = []
+    for value in body.asset_ids:
+        try:
+            parsed_ids.append(uuid.UUID(value))
+        except ValueError:
+            raise HTTPException(422, "Every render source must be a valid asset ID.")
+    if len(set(parsed_ids)) != len(parsed_ids):
+        raise HTTPException(422, "A source clip may only appear once in a render sequence.")
+
+    assets = db.query(Asset).filter(
+        Asset.id.in_(parsed_ids),
+        Asset.owner_id == user.id,
+        Asset.project_id == project.id,
+        Asset.status == "READY",
+    ).all()
+    by_id = {row.id: row for row in assets}
+    if len(by_id) != len(parsed_ids):
+        raise HTTPException(404, "One or more verified source clips were not found in this project.")
+    ordered = [by_id[item] for item in parsed_ids]
+    allowed_types = {"video/mp4", "video/quicktime", "video/webm"}
+    if any(row.kind not in {"source_video", "generated_video"} or row.mime_type not in allowed_types for row in ordered):
+        raise HTTPException(422, "Render sources must be verified MP4, MOV or WebM video assets.")
+    if any(row.size_bytes <= 0 or row.size_bytes > 250 * 1024 * 1024 for row in ordered):
+        raise HTTPException(413, "Each render source must be no larger than 250 MiB.")
+    total_input = sum(int(row.size_bytes) for row in ordered)
+    if total_input > 500 * 1024 * 1024:
+        raise HTTPException(413, "Combined render sources must be no larger than 500 MiB.")
+
+    try:
+        storage = S3MediaStorage()
+        storage.assert_ready()
+    except Exception:
+        raise HTTPException(503, "Private media storage is unavailable; no render was queued.")
+
+    existing = db.query(ProviderJobRecord).filter(
+        ProviderJobRecord.owner_id == user.id,
+        ProviderJobRecord.idempotency_key == body.idempotency_key,
+    ).first()
+    request_data = {"asset_ids": [str(item) for item in parsed_ids]}
+    if existing:
+        if existing.project_id != project.id or existing.provider != "ffmpeg" or existing.capability != "video_render" or existing.request_json != request_data:
+            raise HTTPException(409, "Idempotency key was already used for a different request.")
+        return _safe_result(existing)
+
+    reservation = min(500 * 1024 * 1024, max(2 * 1024 * 1024, total_input * 2))
+    _lock_submission_budget(user.id, db)
+    _check_storage_quota(user.id, reservation, db)
+    job = ProviderJobRecord(
+        owner_id=user.id,
+        project_id=project.id,
+        provider="ffmpeg",
+        capability="video_render",
+        state="QUEUED",
+        idempotency_key=body.idempotency_key,
+        request_json=request_data,
+        result_json={"storage_reservation_bytes": reservation, "source_count": len(ordered)},
+        progress=Decimal("0"),
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    try:
+        enqueue_render_job(str(job.id))
+    except Exception:
+        job.state = "FAILED"
+        job.error_code = "queue_unavailable"
+        job.error_message = "Background render queue is unavailable; FFmpeg was not started."
+        db.commit()
+        raise HTTPException(503, f"Render job was recorded but not queued. Job ID: {job.id}")
+    return _safe_result(job)
 
 
 @router.get("/{job_id}")
