@@ -384,7 +384,7 @@ def create_render_job(body: RenderCreateRequest, request: Request,
         raise HTTPException(404, "One or more verified source clips were not found in this project.")
     ordered = [by_id[item] for item in parsed_ids]
     allowed_types = {"video/mp4", "video/quicktime", "video/webm"}
-    if any(row.kind not in {"source_video", "generated_video"} or row.mime_type not in allowed_types for row in ordered):
+    if any(row.kind not in {"source_video", "generated_video", "render"} or row.mime_type not in allowed_types for row in ordered):
         raise HTTPException(422, "Render sources must be verified MP4, MOV or WebM video assets.")
     if any(row.size_bytes <= 0 or row.size_bytes > 250 * 1024 * 1024 for row in ordered):
         raise HTTPException(413, "Each render source must be no larger than 250 MiB.")
