@@ -81,8 +81,16 @@ def reconcile_stale_render_jobs(
                 existing = queue.fetch_job(original_id)
                 status = _status(existing)
                 if status in ACTIVE_RQ_STATES:
-                    counts["active"] += 1
-                    continue
+                    # A STARTED job older than the worker's hard timeout plus
+                    # grace is presumed orphaned; other active states are safe.
+                    orphaned_started = (
+                        status == "started"
+                        and row.state in {"RUNNING", "VALIDATING"}
+                        and age >= RUNNING_STALE_AFTER
+                    )
+                    if not orphaned_started:
+                        counts["active"] += 1
+                        continue
 
                 # Use monotonically increasing recovery IDs; never overwrite a
                 # possibly retained failed/finished RQ job record.
