@@ -467,7 +467,7 @@ function ensureProjectAudioNodes(item){
     applyProjectTrackMix(item);
 }
 function automationValue(points,time,key,fallback){if(!points||!points.length)return fallback;if(time<=Number(points[0].time))return Number(points[0][key]);for(let i=1;i<points.length;i++){const left=points[i-1],right=points[i];if(time<=Number(right.time)){const span=Number(right.time)-Number(left.time);const ratio=span>0?(time-Number(left.time))/span:1;return Number(left[key])+(Number(right[key])-Number(left[key]))*ratio;}}return Number(points[points.length-1][key]);}
-function applyProjectTrackAutomation(item,projectTime){const local=projectTime-(Number(item.startOffset)||0);const points=item.automation||[];const gain=automationValue(points,local,'gain',1);const pan=automationValue(points,local,'pan',0);if(item.gainNode)item.gainNode.gain.value=(item.muted?0:Number(item.gain??1))*gain;if(item.panNode)item.panNode.pan.value=Math.max(-1,Math.min(1,pan+(Number(item.pan)||0)));}
+function applyProjectTrackAutomation(item,projectTime){const local=projectTime-(Number(item.startOffset)||0);const points=item.automation||[];const gain=automationValue(points,local,'gain',1);const pan=automationValue(points,local,'pan',Number(item.pan)||0);const hasSolo=audioItems.some(track=>track.solo);if(item.gainNode)item.gainNode.gain.value=(item.muted||(hasSolo&&!item.solo)?0:Number(item.gain??1))*gain;if(item.panNode)item.panNode.pan.value=Math.max(-1,Math.min(1,pan));}
 function applyProjectTrackMix(item){
     if(!item.gainNode)return;
     const hasSolo=audioItems.some(track=>track.solo);
@@ -748,19 +748,19 @@ $('exportInstrumentalWav').onclick=()=>exportAudioSet('instrumental');
 $('exportTrackStems').onclick=()=>exportAudioSet('stems');
 async function exportAudioSet(mode){
     if(!audioItems.length){setStatus('audioStatus','Import at least one audio track before exporting.');return;}
-    const button=mode==='mix'?'exportWav':mode==='vocal'?'exportVocalWav':mode==='instrumental'?'exportInstrumentalWav':'exportTrackStems';const buttons=['exportWav','exportVocalWav','exportInstrumentalWav','exportTrackStems'].map(id=>$(id));buttons.forEach(b=>b.disabled=true);
+    const buttons=['exportWav','exportVocalWav','exportInstrumentalWav','exportTrackStems'].map(id=>$(id));
+    buttons.forEach(button=>{if(button)button.disabled=true;});
     try{
-        const sampleRate=44100,maxDuration=180;
-        const total=projectDuration();
-        if(!Number.isFinite(total)||total<=0||total>maxDuration)throw Error('Mix export supports project timelines up to 3 minutes per render.');
-        if(audioItems.length>16)throw Error('Mix export supports up to 16 audio tracks at once.');
-        const selectedItems=mode==='vocal'?audioItems.filter(x=>x.role==='vocal'):mode==='instrumental'?audioItems.filter(x=>x.role==='instrumental'):audioItems;
+        const sampleRate=44100,maxDuration=180,total=projectDuration();
+        if(!Number.isFinite(total)||total<=0||total>maxDuration)throw Error('Audio export supports project timelines up to 3 minutes per render.');
+        if(audioItems.length>16)throw Error('Audio export supports up to 16 audio tracks at once.');
+        const selectedItems=mode==='vocal'?audioItems.filter(item=>item.role==='vocal'):mode==='instrumental'?audioItems.filter(item=>item.role==='instrumental'):audioItems;
         if(!selectedItems.length)throw Error(mode==='stems'?'No audio tracks to export.':'No tracks are tagged as '+mode+'. Set each track type in the Audio Editor first.');
-        const soloExists=mode==='mix'&&audioItems.some(x=>x.solo);
+        const soloExists=mode==='mix'&&audioItems.some(item=>item.solo);
         const decodedTracks=[];
         const decodeContext=new (window.AudioContext||window.webkitAudioContext)({sampleRate});
         try{
-            for(const item of audioItems){
+            for(const item of selectedItems){
                 let bytes;
                 if(item.blob instanceof Blob)bytes=await item.blob.arrayBuffer();
                 else if(item.file instanceof Blob)bytes=await item.file.arrayBuffer();
@@ -769,63 +769,79 @@ async function exportAudioSet(mode){
                     if(!response.ok)throw Error('Could not retrieve source audio '+item.name+' ('+response.status+').');
                     bytes=await response.arrayBuffer();
                 }
-                const buffer=await decodeContext.decodeAudioData(bytes);
-                decodedTracks.push({item,buffer});
+                decodedTracks.push({item,buffer:await decodeContext.decodeAudioData(bytes)});
             }
         }finally{await decodeContext.close();}
         const effectTail=decodedTracks.some(({item})=>(Number(item.reverb)||0)>0||(Number(item.delay)||0)>0)?2.2:0;
         const renderDuration=total+effectTail;
         if(renderDuration>maxDuration)throw Error('The selected effect tails would exceed the 3-minute render limit. Shorten the project or reduce reverb/delay.');
         const frames=Math.ceil(renderDuration*sampleRate);
-        if(frames*2*4>256*1024*1024)throw Error('Estimated mix memory exceeds the 256 MiB safety limit.');
+        if(frames*2*4>256*1024*1024)throw Error('Estimated audio render memory exceeds the 256 MiB safety limit.');
         const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
         if(!Offline)throw Error('Offline audio rendering is not supported by this browser.');
-        const renderOne=async(onlyTrack)=>{
-        const targetTracks=onlyTrack?[onlyTrack]:decodedTracks;
-        const outputFrames=Math.ceil(renderDuration*sampleRate);
-        const offline=new Offline(2,outputFrames,sampleRate);
-        targetTracks.forEach(({item,buffer})=>{
-            if(item.muted||(soloExists&&!item.solo))return;
-            const offset=Math.max(0,Number(item.startOffset)||0);
-            if(offset>=total)return;
-            const source=offline.createBufferSource();source.buffer=buffer;
-            const gain=offline.createGain();gain.gain.value=Math.max(0,Math.min(1.5,Number(item.gain??1)));
-            const pan=offline.createStereoPanner();pan.pan.value=Math.max(-1,Math.min(1,(Number(item.pan)||0)+automationValue(item.automation||[],0,'pan',0)));
-            source.connect(gain);
-            const trimStart=Math.max(0,Math.min(buffer.duration,Number(item.trimStart)||0));
-            const trimEnd=Math.max(trimStart,Math.min(buffer.duration,Number(item.trimEnd??buffer.duration)));
-            const clipDuration=Math.min(trimEnd-trimStart,total-offset);
-            if(clipDuration<=0)return;
-            const fx=createTrackEffects(offline,gain,pan,item);const envelope=fx.envelope;pan.connect(offline.destination);const automation=(item.automation||[]).filter(point=>Number(point.time)>=0&&Number(point.time)<=clipDuration).sort((a,b)=>a.time-b.time);if(automation.length){gain.gain.setValueAtTime(Math.max(0,Math.min(1.5,Number(item.gain??1)*automationValue(automation,0,'gain',1))),offset);pan.pan.setValueAtTime(Math.max(-1,Math.min(1,(Number(item.pan)||0)+automationValue(automation,0,'pan',0))),offset);automation.forEach(point=>{gain.gain.linearRampToValueAtTime(Math.max(0,Math.min(1.5,Number(item.gain??1)*Number(point.gain))),offset+Number(point.time));pan.pan.linearRampToValueAtTime(Math.max(-1,Math.min(1,(Number(item.pan)||0)+Number(point.pan))),offset+Number(point.time));});}
-            const fadeIn=Math.min(clipDuration,Math.max(0,Number(item.fadeIn)||0));
-            const fadeOut=Math.min(clipDuration,Math.max(0,Number(item.fadeOut)||0));
-            envelope.gain.setValueAtTime(fadeIn>0?0:1,offset);
-            if(fadeIn>0)envelope.gain.linearRampToValueAtTime(1,offset+fadeIn);
-            if(fadeOut>0){envelope.gain.setValueAtTime(1,Math.max(offset+fadeIn,offset+clipDuration-fadeOut));envelope.gain.linearRampToValueAtTime(0,offset+clipDuration);}
-            source.start(offset,trimStart,clipDuration);
-        });
-        setStatus('audioStatus','Rendering synchronized mix…');
-        const rendered=await offline.startRendering();
-        const normalize=mode==='stems'?false:($('normalizeMix')?.checked===true);
-        const targetDb=Number($('normalizeTarget')?.value??-1);
-        const targetPeak=Math.pow(10,targetDb/20);
-        let sourcePeak=0;
-        for(let channel=0;channel<rendered.numberOfChannels;channel++){
-            const samples=rendered.getChannelData(channel);
-            for(let i=0;i<samples.length;i++)sourcePeak=Math.max(sourcePeak,Math.abs(samples[i]));
+        const renderOne=async tracks=>{
+            const offline=new Offline(2,frames,sampleRate);
+            tracks.forEach(({item,buffer})=>{
+                if((item.muted&&mode!=='stems')||(soloExists&&!item.solo))return;
+                const offset=Math.max(0,Number(item.startOffset)||0);
+                if(offset>=total)return;
+                const source=offline.createBufferSource();source.buffer=buffer;
+                const gain=offline.createGain();gain.gain.value=Math.max(0,Math.min(1.5,Number(item.gain??1)));
+                const pan=offline.createStereoPanner();pan.pan.value=Math.max(-1,Math.min(1,Number(item.pan)||0));
+                source.connect(gain);
+                const trimStart=Math.max(0,Math.min(buffer.duration,Number(item.trimStart)||0));
+                const trimEnd=Math.max(trimStart,Math.min(buffer.duration,Number(item.trimEnd??buffer.duration)));
+                const clipDuration=Math.min(trimEnd-trimStart,total-offset);
+                if(clipDuration<=0)return;
+                const fx=createTrackEffects(offline,gain,pan,item);const envelope=fx.envelope;pan.connect(offline.destination);
+                const automation=(item.automation||[]).filter(point=>Number(point.time)>=0&&Number(point.time)<=clipDuration).sort((a,b)=>a.time-b.time);
+                if(automation.length){
+                    gain.gain.setValueAtTime(Math.max(0,Math.min(1.5,Number(item.gain??1)*automationValue(automation,0,'gain',1))),offset);
+                    pan.pan.setValueAtTime(Math.max(-1,Math.min(1,automationValue(automation,0,'pan',Number(item.pan)||0))),offset);
+                    automation.forEach(point=>{
+                        gain.gain.linearRampToValueAtTime(Math.max(0,Math.min(1.5,Number(item.gain??1)*Number(point.gain))),offset+Number(point.time));
+                        pan.pan.linearRampToValueAtTime(Math.max(-1,Math.min(1,Number(point.pan))),offset+Number(point.time));
+                    });
+                }
+                const fadeIn=Math.min(clipDuration,Math.max(0,Number(item.fadeIn)||0));
+                const fadeOut=Math.min(clipDuration,Math.max(0,Number(item.fadeOut)||0));
+                envelope.gain.setValueAtTime(fadeIn>0?0:1,offset);
+                if(fadeIn>0)envelope.gain.linearRampToValueAtTime(1,offset+fadeIn);
+                if(fadeOut>0){envelope.gain.setValueAtTime(1,Math.max(offset+fadeIn,offset+clipDuration-fadeOut));envelope.gain.linearRampToValueAtTime(0,offset+clipDuration);}
+                source.start(offset,trimStart,clipDuration);
+            });
+            return offline.startRendering();
+        };
+        const normalize=mode!=='stems'&&$('normalizeMix')?.checked===true;
+        const targetDb=Number($('normalizeTarget')?.value??-1),targetPeak=Math.pow(10,targetDb/20);
+        const exportRendered=async(tracks,suffix)=>{
+            setStatus('audioStatus','Rendering '+suffix+'…');
+            const rendered=await renderOne(tracks);
+            let peak=0;
+            for(let channel=0;channel<rendered.numberOfChannels;channel++){
+                const samples=rendered.getChannelData(channel);
+                for(let i=0;i<samples.length;i++)peak=Math.max(peak,Math.abs(samples[i]));
+            }
+            const normalizationGain=normalize&&peak>0?Math.min(1000,targetPeak/peak):1;
+            const wav=audioBufferToWav(rendered,normalizationGain);
+            const base=(project.name||'rebirth-project').replace(/[^a-z0-9-_]+/gi,'-').replace(/^-+|-+$/g,'')||'rebirth-project';
+            downloadBlob(new Blob([wav],{type:'audio/wav'}),base+suffix+'.wav');
+            return wav.byteLength;
+        };
+        if(mode==='stems'){
+            for(const track of decodedTracks){
+                const suffix='-'+track.item.name.replace(/[^a-z0-9-_]+/gi,'-').replace(/^-+|-+$/g,'');
+                await exportRendered([track],suffix);
+            }
+            setStatus('audioStatus','Exported '+decodedTracks.length+' individual stereo 44.1 kHz, 16-bit PCM WAV stems. Each stem preserves its track effects and automation.');
+        }else{
+            const suffix=mode==='vocal'?'-vocals':mode==='instrumental'?'-instrumental':'-mix';
+            await exportRendered(decodedTracks,suffix);
+            setStatus('audioStatus','Exported '+decodedTracks.length+' selected tracks as a stereo 44.1 kHz, 16-bit PCM WAV '+mode+' render.');
         }
-        const normalizationGain=normalize&&sourcePeak>0?Math.min(1000,targetPeak/sourcePeak):1;
-        const wav=audioBufferToWav(rendered,normalizationGain);
-        const name=(project.name||'rebirth-project').replace(/[^a-z0-9-_]+/gi,'-').replace(/^-+|-+$/g,'')||'rebirth-project';
-        const suffix=onlyTrack?'-'+onlyTrack.item.name.replace(/[^a-z0-9-_]+/gi,'-').replace(/^-+|-+$/g,''):(mode==='vocal'?'-vocals':mode==='instrumental'?'-instrumental':'-mix');
-        downloadBlob(new Blob([wav],{type:'audio/wav'}),name+suffix+'.wav');
-        return {rendered,bytes:wav.byteLength};
-        const mastering=normalize&&sourcePeak>0?' with sample-peak normalization to '+targetDb+' dBFS':'';
-        if(mode==='stems'){for(const track of decodedTracks)await renderOne(track);setStatus('audioStatus','Exported '+decodedTracks.length+' individual stereo 44.1 kHz, 16-bit PCM WAV track stems.');}
-        else{const result=await renderOne(null);setStatus('audioStatus','Exported '+decodedTracks.length+' selected tracks as a stereo 44.1 kHz, 16-bit PCM WAV '+mode+' render.');}
-    }catch(e){setStatus('audioStatus','Audio export failed: '+e.message);}
-    finally{buttons.forEach(b=>b.disabled=false);}
-};
+    }catch(error){setStatus('audioStatus','Audio export failed: '+error.message);}
+    finally{buttons.forEach(button=>{if(button)button.disabled=false;});}
+}
 
 function audioBufferToWav(buffer, outputGain=1){
     const ch=buffer.numberOfChannels;
