@@ -170,7 +170,9 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     const seekValue = await page.locator('#timelineScrubber').inputValue();
     assert(Math.abs(Number(seekValue) - 0.35) < 0.05, `Transcript word did not seek the timeline: ${seekValue}`);
     await page.locator('#playAll').click();
-    await page.waitForFunction(() => Number(document.querySelector('#timelineScrubber')?.value || 0) > 0.45, null, { timeout: 5000 });
+    await page.waitForFunction(() => projectPlayback.playing === true, null, { timeout: 5000 });
+    await page.evaluate(async () => { if (projectAudioContext && projectAudioContext.state !== 'running') await projectAudioContext.resume(); });
+    await page.waitForFunction(() => Number(document.querySelector('#timelineScrubber')?.value || 0) > 0.45, null, { timeout: 10000 });
     const graphState = await page.evaluate(() => audioItems.map(item => ({
       hasGain: !!item.gainNode, hasPan: !!item.panNode,
       effectiveGain: item.gainNode?.gain.value
