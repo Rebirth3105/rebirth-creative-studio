@@ -1,7 +1,7 @@
 import unittest
 import uuid
 
-from queueing import make_queue_job_id, make_transcription_queue_job_id, require_redis_url
+from unittest.mock import patch\n\nfrom queueing import (\n    enqueue_provider_poll, make_queue_job_id, make_transcription_queue_job_id, require_redis_url,\n)
 
 
 class QueueingTests(unittest.TestCase):
@@ -19,6 +19,26 @@ class QueueingTests(unittest.TestCase):
         self.assertEqual(make_transcription_queue_job_id(job_id), make_transcription_queue_job_id(job_id))
         self.assertTrue(make_transcription_queue_job_id(job_id).startswith("rebirth-transcription-"))
         self.assertNotEqual(make_transcription_queue_job_id(job_id), make_queue_job_id(job_id))
+
+    def test_provider_poll_uses_delayed_scheduler_and_attempt_scoped_id(self):
+        job_id = str(uuid.uuid4())
+        queue = __import__("unittest.mock").mock.Mock()
+        with patch("queueing.get_queue", return_value=queue):
+            result = enqueue_provider_poll(job_id, attempt=3, delay_seconds=15)
+        self.assertEqual(result, f"rebirth-provider-poll-{job_id}-3")
+        queue.enqueue_in.assert_called_once()
+        args, kwargs = queue.enqueue_in.call_args
+        self.assertEqual(args[1], "worker.poll_provider_job")
+        self.assertEqual(args[2:], (job_id, 3))
+        self.assertEqual(kwargs["job_id"], result)
+        self.assertEqual(kwargs["job_timeout"], 300)
+
+    def test_provider_poll_rejects_invalid_attempt_and_delay(self):
+        job_id = str(uuid.uuid4())
+        with self.assertRaises(ValueError):
+            enqueue_provider_poll(job_id, attempt=0, delay_seconds=5)
+        with self.assertRaises(ValueError):
+            enqueue_provider_poll(job_id, attempt=1, delay_seconds=0)
 
     def test_queue_job_id_is_stable_and_uuid_scoped(self):
         job_id = str(uuid.uuid4())
