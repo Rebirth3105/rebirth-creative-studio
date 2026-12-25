@@ -11,6 +11,7 @@ import uuid
 import os
 import time
 import hashlib
+import json
 import subprocess
 import tempfile
 from pathlib import Path
@@ -552,6 +553,7 @@ def process_render_job(job_id: str) -> str:
         with tempfile.TemporaryDirectory(prefix="rebirth-render-") as temp_dir:
             root = Path(temp_dir)
             normalized: list[Path] = []
+            total_source_duration = 0.0
             for index, source in enumerate(sources):
                 if _is_cancelled(factory, parsed_id):
                     return "CANCELLED"
@@ -576,16 +578,31 @@ def process_render_job(job_id: str) -> str:
                 if total != source["size_bytes"]:
                     raise RuntimeError("A source media object was incomplete.")
                 probe = subprocess.run(
-                    ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
-                     "-of", "default=noprint_wrappers=1", str(input_path)],
+                    ["ffprobe", "-v", "error", "-show_entries",
+                     "format=duration:stream=codec_type,width,height", "-of", "json", str(input_path)],
                     capture_output=True, text=True, timeout=30,
                 )
-                if probe.returncode or "video" not in probe.stdout.splitlines():
+                if probe.returncode:
+                    raise RuntimeError("A source clip does not contain readable video metadata.")
+                probe_data = json.loads(probe.stdout)
+                source_streams = probe_data.get("streams", [])
+                video_streams = [item for item in source_streams if item.get("codec_type") == "video"]
+                if not video_streams:
                     raise RuntimeError("A source clip does not contain a readable video stream.")
-                has_audio = "audio" in probe.stdout.splitlines()
+                source_duration = float((probe_data.get("format") or {}).get("duration", 0))
+                if source_duration <= 0 or source_duration > 600:
+                    raise RuntimeError("Each source clip must have a duration between 1 second and 10 minutes.")
+                if any(int(item.get("width", 0)) > 3840 or int(item.get("height", 0)) > 2160
+                       or int(item.get("width", 0)) <= 0 or int(item.get("height", 0)) <= 0
+                       for item in video_streams):
+                    raise RuntimeError("Source clips must not exceed 4K resolution.")
+                total_source_duration += source_duration
+                if total_source_duration > 1800:
+                    raise RuntimeError("The combined source duration must not exceed 30 minutes.")
+                has_audio = any(item.get("codec_type") == "audio" for item in source_streams)
                 normalized_path = root / f"normalized-{index:02d}.mp4"
                 common = [
-                    "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                    "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-filter_threads", "2", "-y",
                     "-i", str(input_path),
                 ]
                 if not has_audio:
@@ -593,7 +610,7 @@ def process_render_job(job_id: str) -> str:
                 common.extend([
                     "-map", "0:v:0", "-map", "0:a:0" if has_audio else "1:a:0",
                     "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                    "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-crf", "23",
                     "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
                 ])
                 if has_audio:
@@ -626,7 +643,6 @@ def process_render_job(job_id: str) -> str:
             )
             if probe.returncode:
                 raise RuntimeError("The rendered MP4 could not be inspected.")
-            import json
             metadata = json.loads(probe.stdout)
             streams = metadata.get("streams", [])
             video_streams = [item for item in streams if item.get("codec_type") == "video"]
