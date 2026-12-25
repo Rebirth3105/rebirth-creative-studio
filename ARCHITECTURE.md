@@ -52,9 +52,10 @@ These are code implementations, not proof that production services are provision
 | `POST /api/assets/{id}/complete` | Verify uploaded object and mark ready | Authenticated, CSRF, streamed hash and media-signature validation |
 | `GET /api/assets` and `GET /api/assets/{id}` | List/read owned asset metadata | Owner-filtered |
 | `GET /api/assets/{id}/download` | Obtain a five-minute signed download URL | Owner-filtered; requires configured private S3 |
-| `POST /api/jobs/renders` | Durable FFmpeg render from owner/project-verified private video assets | Redis/RQ background worker; persistent status via `/api/jobs/{id}`; validated MP4 stored as a private `render` asset |\n| `POST /api/render-video` | Legacy multipart FFmpeg concatenation | Synchronous compatibility endpoint; not used by the Video Editor |
+| `POST /api/jobs/renders` | Durable FFmpeg render from owner/project-verified private video assets | Redis/RQ background worker; persistent status via `/api/jobs/{id}`; validated MP4 stored as a private `render` asset |
+| `POST /api/render-video` | Legacy multipart FFmpeg concatenation | Synchronous compatibility endpoint; not used by the Video Editor |
 
-Lyrics Studio now exposes cost-confirmed AI lyrics, instrumental, and full-song job controls; Video Editor exposes cost-confirmed Runway text-to-video controls. These actions require configured providers and infrastructure. Authenticated private-S3 upload endpoints are available, but no external-provider consent flow or asset deletion workflow exists yet.
+Lyrics Studio now exposes cost-confirmed AI lyrics, instrumental, and full-song job controls; Video Editor exposes cost-confirmed Runway text-to-video and consent-gated image-to-video controls, plus durable FFmpeg rendering from private source assets. These actions require configured providers and infrastructure. Authenticated private-S3 upload endpoints and provider-specific external-media consent flows are implemented; an owner-facing asset deletion workflow remains outstanding.
 
 ## Provider integration boundary
 
