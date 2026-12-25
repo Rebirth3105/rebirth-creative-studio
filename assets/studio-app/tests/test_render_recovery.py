@@ -69,7 +69,11 @@ class RenderRecoveryTests(unittest.TestCase):
             self.assertEqual(row.error_code, "ffmpeg_render_recovered")
             self.assertEqual(row.result_json["render_recovery_count"], 1)
 
-    def test_active_rq_job_is_never_duplicated(self):
+    def test_recent_active_rq_job_is_never_duplicated(self):
+        with self.factory() as session:
+            row = session.get(ProviderJob, self.job_id)
+            row.updated_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+            session.commit()
         queue = Mock()
         active = Mock()
         active.get_status.return_value = "started"
@@ -80,6 +84,15 @@ class RenderRecoveryTests(unittest.TestCase):
         with self.factory() as session:
             row = session.get(ProviderJob, self.job_id)
             self.assertEqual(row.state, "RUNNING")
+
+    def test_orphaned_started_rq_job_is_recovered_after_worker_timeout(self):
+        queue = Mock()
+        orphaned = Mock()
+        orphaned.get_status.return_value = "started"
+        queue.fetch_job.return_value = orphaned
+        counts = self._run(queue)
+        self.assertEqual(counts["requeued"], 1)
+        queue.enqueue.assert_called_once()
 
 
 if __name__ == "__main__":
