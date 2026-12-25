@@ -43,6 +43,10 @@ if allowed_origins:
 async def validate_runtime_configuration():
     for warning in validate_startup_configuration():
         logging.getLogger("rebirth.config").warning(warning)
+    # Recovery is best-effort: local/free mode can run without PostgreSQL/Redis.
+    # The scanner only requeues stale render records and skips active RQ jobs.
+    from render_recovery import reconcile_on_startup
+    reconcile_on_startup()
 
 app.mount(
     "/static",
