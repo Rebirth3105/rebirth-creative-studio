@@ -164,10 +164,9 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     await setNumeric('Trim end for visualizer-test-tone.wav', 3.75);
     await setNumeric('Fade in for visualizer-test-tone.wav', 0.5);
     await setNumeric('Fade out for visualizer-test-tone.wav', 0.5);
-    await page.locator('#stopAudio').click();
-    await page.locator('#timelineScrubber').evaluate(input => {
-      input.value = '1.5'; input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    await page.evaluate(() => { stopProjectPlayback(); seekProjectTime(1.5); });
+    assert(Math.abs(Number(await page.locator('#timelineScrubber').inputValue()) - 1.5) < 0.001,
+      'Test playhead did not settle at the deterministic split position');
     await page.getByRole('button', { name: 'Split visualizer-test-tone.wav at playhead' }).click();
     const editState = await page.evaluate(() => audioItems.map(item => ({
       name: item.name, trimStart: item.trimStart, trimEnd: item.trimEnd,
