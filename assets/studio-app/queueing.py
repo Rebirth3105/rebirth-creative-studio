@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from datetime import timedelta
 from typing import Any
 
 
@@ -48,6 +49,37 @@ def enqueue_provider_job(job_id: str, redis_url: str | None = None) -> str:
         str(uuid.UUID(str(job_id))),
         job_id=rq_id,
         job_timeout=JOB_TIMEOUT_SECONDS,
+        result_ttl=24 * 60 * 60,
+        failure_ttl=7 * 24 * 60 * 60,
+    )
+    return rq_id
+
+
+def enqueue_provider_poll(
+    job_id: str,
+    attempt: int,
+    delay_seconds: float,
+    redis_url: str | None = None,
+) -> str:
+    """Durably schedule one provider-status poll through the RQ scheduler.
+
+    The poll attempt is part of the RQ ID so a retry never collides with a
+    completed prior poll. Run the worker with --with-scheduler.
+    """
+    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1 or attempt > 10000:
+        raise ValueError("Provider poll attempt must be a positive bounded integer.")
+    if isinstance(delay_seconds, bool) or not isinstance(delay_seconds, (int, float)) or not 1 <= delay_seconds <= 3600:
+        raise ValueError("Provider poll delay must be between 1 and 3600 seconds.")
+    queue = get_queue(redis_url)
+    normalized = str(uuid.UUID(str(job_id)))
+    rq_id = f"rebirth-provider-poll-{normalized}-{attempt}"
+    queue.enqueue_in(
+        timedelta(seconds=float(delay_seconds)),
+        "worker.poll_provider_job",
+        normalized,
+        attempt,
+        job_id=rq_id,
+        job_timeout=5 * 60,
         result_ttl=24 * 60 * 60,
         failure_ttl=7 * 24 * 60 * 60,
     )
