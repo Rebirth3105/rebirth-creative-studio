@@ -17,6 +17,7 @@ from database import build_engine, session_factory
 from models import Asset, LyricsRevision, ProviderJob as ProviderJobRecord, UsageRecord, User
 from assets import CONSENT_PURPOSE, IMAGE_CONSENT_PURPOSE, create_provider_source_url, require_external_media_consent
 from providers import Capability, JobState as AdapterJobState
+from queueing import enqueue_provider_poll
 from provider_adapters import build_provider_registry
 
 
@@ -198,6 +199,7 @@ async def _submit_with_consent_lock(
 
 async def _run_adapter(job_id: uuid.UUID, adapter: Any, capability: Capability,
                        payload: dict[str, Any], factory: Any) -> str:
+    """Submit once, then hand provider polling to durable delayed RQ jobs."""
     if _is_cancelled(factory, job_id):
         return "CANCELLED"
     submitted = await _submit_with_consent_lock(job_id, adapter, capability, payload, factory)
@@ -206,66 +208,161 @@ async def _run_adapter(job_id: uuid.UUID, adapter: Any, capability: Capability,
     provider_job_id = submitted.provider_job_id
     _record_usage(factory, job_id, dict(submitted.result or {}))
     state = submitted.state
-    initial_changes: dict[str, Any] = {"provider_job_id": provider_job_id, "state": state.value}
+    changes: dict[str, Any] = {
+        "provider_job_id": provider_job_id,
+        "state": state.value,
+    }
     if submitted.progress is not None and 0 <= submitted.progress <= 100:
-        initial_changes["progress"] = Decimal(str(submitted.progress))
+        changes["progress"] = Decimal(str(submitted.progress))
     if submitted.result:
-        initial_changes["result_json"] = dict(submitted.result)
-    _update_job(factory, job_id, **initial_changes)
-
+        changes["result_json"] = dict(submitted.result)
     if state == AdapterJobState.COMPLETED:
         _complete_job(factory, job_id, dict(submitted.result or {}), provider_job_id)
         return "COMPLETED"
     if state in {AdapterJobState.FAILED, AdapterJobState.CANCELLED}:
         terminal = state.value
-        _update_job(factory, job_id, state=terminal, provider_job_id=provider_job_id,
-                    error_code="provider_job_failed" if terminal == "FAILED" else None,
-                    error_message="The provider reported that this job did not complete." if terminal == "FAILED" else None)
+        changes.update(
+            error_code="provider_job_failed" if terminal == "FAILED" else None,
+            error_message="The provider reported that this job did not complete." if terminal == "FAILED" else None,
+        )
+        _update_job(factory, job_id, **changes)
         return terminal
 
-    delay = 5.0
-    elapsed = 0.0
-    while elapsed < 2 * 60 * 60:
-        if _is_cancelled(factory, job_id):
-            await adapter.cancel(provider_job_id)
+    # Persist the polling origin and attempt counter before scheduling. The
+    # external provider task ID is already stored, so a worker restart never
+    # resubmits the paid generation request.
+    from datetime import datetime, timezone
+    with factory() as session:
+        row = session.query(ProviderJobRecord).filter(
+            ProviderJobRecord.id == job_id
+        ).with_for_update().first()
+        if row is None or row.state == "CANCELLED":
             return "CANCELLED"
+        result_data = dict(row.result_json or {})
+        result_data["provider_poll_started_at"] = datetime.now(timezone.utc).isoformat()
+        result_data["provider_poll_attempt"] = 1
+        row.provider_job_id = provider_job_id
+        row.state = state.value
+        row.progress = Decimal(str(submitted.progress)) if submitted.progress is not None and 0 <= submitted.progress <= 100 else row.progress
+        row.result_json = result_data
+        session.commit()
+    try:
+        enqueue_provider_poll(str(job_id), attempt=1, delay_seconds=5)
+    except Exception:
+        _update_job(
+            factory, job_id, state="RUNNING",
+            error_code="provider_poll_queue_unavailable",
+            error_message="Provider accepted the task, but durable status polling could not be scheduled. Operator recovery is required; the task was not resubmitted.",
+        )
+    return "RUNNING"
 
-        await asyncio.sleep(delay + random.uniform(0, min(2.0, delay * 0.2)))
-        elapsed += delay
-        current = await adapter.get_job(provider_job_id, payload)
-        if _is_cancelled(factory, job_id):
-            result = dict(current.result or {})
-            storage_key = result.get("storage_key")
-            if storage_key:
-                try:
-                    S3MediaStorage().delete(storage_key)
-                except Exception:
-                    pass
-            await adapter.cancel(provider_job_id)
-            return "CANCELLED"
 
+def poll_provider_job(job_id: str, attempt: int = 1) -> str:
+    """Poll one provider task and schedule the next check without occupying a worker."""
+    parsed_id = uuid.UUID(str(job_id))
+    engine = _get_worker_engine()
+    factory = session_factory(engine)
+    with factory() as session:
+        row = session.query(ProviderJobRecord).filter(
+            ProviderJobRecord.id == parsed_id
+        ).first()
+        if row is None:
+            return "MISSING"
+        if row.state in {"COMPLETED", "FAILED", "CANCELLED"}:
+            return row.state
+        provider_id = row.provider
+        provider_job_id = row.provider_job_id
+        try:
+            capability = Capability(row.capability)
+        except ValueError:
+            _update_job(factory, parsed_id, state="FAILED",
+                        error_code="unsupported_capability",
+                        error_message="The requested provider capability is not supported.")
+            return "FAILED"
+        payload = dict(row.request_json or {})
+        poll_data = dict(row.result_json or {})
+        started_at = poll_data.get("provider_poll_started_at")
+        if not provider_job_id or not isinstance(started_at, str):
+            _update_job(factory, parsed_id, state="FAILED",
+                        error_code="provider_poll_state_missing",
+                        error_message="Provider polling metadata is missing; task was not resubmitted.")
+            return "FAILED"
+
+    registry = build_provider_registry()
+    adapter = registry.get_adapter(provider_id)
+    if adapter is None or capability not in adapter.capabilities:
+        _update_job(factory, parsed_id, state="FAILED",
+                    error_code="provider_adapter_unavailable",
+                    error_message="The provider adapter required to poll this task is unavailable.")
+        return "FAILED"
+    if _is_cancelled(factory, parsed_id):
+        try:
+            asyncio.run(adapter.cancel(provider_job_id))
+        except Exception:
+            pass
+        return "CANCELLED"
+
+    try:
+        current = asyncio.run(adapter.get_job(provider_job_id, payload))
+    except Exception:
+        # Retry transient provider/network failures with bounded backoff.
+        current = None
+    if current is not None:
         changes: dict[str, Any] = {
             "provider_job_id": provider_job_id,
             "state": current.state.value,
+            "error_code": None,
+            "error_message": None,
         }
         if current.progress is not None and 0 <= current.progress <= 100:
             changes["progress"] = Decimal(str(current.progress))
         if current.state == AdapterJobState.COMPLETED:
-            _complete_job(factory, job_id, dict(current.result or {}), provider_job_id)
+            _record_usage(factory, parsed_id, dict(current.result or {}))
+            _complete_job(factory, parsed_id, dict(current.result or {}), provider_job_id)
             return "COMPLETED"
         if current.state in {AdapterJobState.FAILED, AdapterJobState.CANCELLED}:
             if current.state == AdapterJobState.FAILED:
                 changes.update(error_code="provider_job_failed",
                                error_message="The provider reported that this job did not complete.")
-            _update_job(factory, job_id, **changes)
+            _update_job(factory, parsed_id, **changes)
             return current.state.value
-        _update_job(factory, job_id, **changes)
-        delay = min(30.0, delay * 1.5)
+        _update_job(factory, parsed_id, **changes)
 
-    await adapter.cancel(provider_job_id)
-    _update_job(factory, job_id, state="FAILED", error_code="provider_timeout",
-                error_message="The provider job exceeded the two-hour execution limit.")
-    return "FAILED"
+    from datetime import datetime, timezone
+    try:
+        started = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
+        elapsed = (datetime.now(timezone.utc) - started).total_seconds()
+    except (TypeError, ValueError):
+        elapsed = 2 * 60 * 60 + 1
+    if elapsed >= 2 * 60 * 60 or attempt >= 240:
+        try:
+            asyncio.run(adapter.cancel(provider_job_id))
+        except Exception:
+            pass
+        _update_job(factory, parsed_id, state="FAILED",
+                    error_code="provider_timeout",
+                    error_message="The provider task exceeded the two-hour execution limit.")
+        return "FAILED"
+
+    next_attempt = attempt + 1
+    delay = min(60, max(5, int(5 * (1.5 ** min(attempt - 1, 6)))))
+    with factory() as session:
+        row = session.query(ProviderJobRecord).filter(
+            ProviderJobRecord.id == parsed_id
+        ).with_for_update().first()
+        if row is None or row.state in {"COMPLETED", "FAILED", "CANCELLED"}:
+            return row.state if row else "MISSING"
+        result_data = dict(row.result_json or {})
+        result_data["provider_poll_attempt"] = next_attempt
+        row.result_json = result_data
+        session.commit()
+    try:
+        enqueue_provider_poll(str(parsed_id), attempt=next_attempt, delay_seconds=delay)
+    except Exception:
+        _update_job(factory, parsed_id, state="RUNNING",
+                    error_code="provider_poll_queue_unavailable",
+                    error_message="The provider task remains active, but its next durable poll could not be scheduled.")
+    return "RUNNING"
 
 
 def process_provider_job(job_id: str) -> str:
