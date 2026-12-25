@@ -169,6 +169,9 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     await page.locator('.transcript-word-seek').first().click();
     const seekValue = await page.locator('#timelineScrubber').inputValue();
     assert(Math.abs(Number(seekValue) - 0.35) < 0.05, `Transcript word did not seek the timeline: ${seekValue}`);
+    await page.locator('#masterGain').fill('3');
+    await page.locator('#masterLimiterCeiling').selectOption('-2');
+    await page.locator('#masterLimiter').check();
     await page.locator('#playAll').click();
     await page.waitForFunction(() => projectPlayback.playing === true, null, { timeout: 5000 });
     await page.evaluate(async () => { if (projectAudioContext && projectAudioContext.state !== 'running') await projectAudioContext.resume(); });
@@ -181,6 +184,22 @@ function makeWav(seconds = 4, sampleRate = 44100) {
       `Audio tracks were not routed through individual gain nodes: ${JSON.stringify(graphState)}`);
     assert(graphState[1].effectiveGain < 0.001,
       `Muted/non-solo track was not silenced: ${JSON.stringify(graphState)}`);
+    const liveMaster = await page.evaluate(() => ({
+      gain: projectMasterBus?.input.gain.value,
+      limiterThreshold: projectMasterBus?.limiter.threshold.value,
+      limiterRatio: projectMasterBus?.limiter.ratio.value,
+      settings: {
+        gain: project.masterGainDb,
+        enabled: project.masterLimiterEnabled,
+        ceiling: project.masterLimiterCeilingDb
+      }
+    }));
+    assert(Math.abs(liveMaster.gain - Math.pow(10, 3 / 20)) < 0.002 &&
+      liveMaster.limiterThreshold === -2 && liveMaster.limiterRatio === 20 &&
+      liveMaster.settings.gain === 3 && liveMaster.settings.enabled === true &&
+      liveMaster.settings.ceiling === -2,
+      `Master output controls were not applied to the live bus: ${JSON.stringify(liveMaster)}`);
+
     const playbackPosition = Number(await page.locator('#timelineScrubber').inputValue());
     assert(playbackPosition > 0.45, `Timeline clock did not advance during playback: ${playbackPosition}`);
     assert(await page.locator('.transcript-word.active-word').count() === 1,
