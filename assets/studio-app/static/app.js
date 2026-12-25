@@ -1,6 +1,6 @@
 const $=id=>document.getElementById(id);
 
-let project={name:'Untitled Project',created:new Date().toISOString(),tracks:[],lyrics:'',songTitle:''};
+let project={name:'Untitled Project',created:new Date().toISOString(),tracks:[],lyrics:'',songTitle:'',masterGainDb:0,masterLimiterEnabled:true,masterLimiterCeilingDb:-1};
 let takes=[],audioItems=[],videoItems=[],recorder=null,recordChunks=[],recordedBlob=null,recordedUrl=null,timerInt=null,seconds=0,activeAudio=null;
 let projectAudioContext=null,projectMasterBus=null,projectPlayback={playing:false,startedAt:0,offset:0,frame:0};
 let visualizerContext=null,visualizerSource=null,visualizerAnalyser=null,visualizerFrame=null,visualizerRecorder=null,visualizerChunks=[],visualizerCanvasStream=null,visualizerAudioDestination=null,visualizerLastBlob=null,visualizerLastUrl=null,visualizerRecordedDuration=0;
@@ -27,7 +27,7 @@ function persist(){
             ...videoItems.map(x=>({name:x.name,type:'video',duration:x.duration||0}))
         ];
     }
-    project.masterGainDb=Number(project.masterGainDb??0);project.masterLimiterEnabled=project.masterLimiterEnabled!==false;project.masterLimiterCeilingDb=Number(project.masterLimiterCeilingDb??-1);
+    project.masterGainDb=Number.isFinite(Number(project.masterGainDb))?Math.max(-12,Math.min(6,Number(project.masterGainDb))):0;project.masterLimiterEnabled=project.masterLimiterEnabled!==false;project.masterLimiterCeilingDb=Number.isFinite(Number(project.masterLimiterCeilingDb))?Math.max(-6,Math.min(-1,Number(project.masterLimiterCeilingDb))):-1;
     project.lyrics=$('lyricsText').value;
     project.songTitle=$('songTitle').value;
     localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
@@ -48,7 +48,8 @@ function loadLocal(){
 
 $('newProject').onclick=()=>{
     if(!confirm('Start a new project? Download a backup first if you need this one.'))return;
-    project={name:'Untitled Project',created:new Date().toISOString(),tracks:[],lyrics:'',songTitle:''};
+    project={name:'Untitled Project',created:new Date().toISOString(),tracks:[],lyrics:'',songTitle:'',masterGainDb:0,masterLimiterEnabled:true,masterLimiterCeilingDb:-1};
+    syncMasterControls();
     lastGeneratedAudioAssetId=null;
     $('openGeneratedAudioEditor').hidden=true;
     audioItems=[];
