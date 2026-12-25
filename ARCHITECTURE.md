@@ -18,11 +18,11 @@ The production baseline remains the existing FastAPI/browser studio on the main 
 The feature branch adds the following backend and UI foundations while retaining the existing app:
 
 - Typed provider capability contracts, adapter registry, health checks, and safe capability reporting.
-- Real server-side adapters for OpenAI Responses structured lyrics, ElevenLabs Music instrumental/full-song generation, and Runway PixVerse V7 text-to-video.
+- Real server-side adapters for OpenAI Responses structured lyrics, ElevenLabs Music instrumental/full-song generation, and Runway PixVerse V7 text-to-video plus Gen-4 Turbo image-to-video.
 - Invite-only authentication, revocable sessions, CSRF checks, and a My Projects sign-in panel.
 - PostgreSQL models and Alembic migration, versioned project-manifest APIs, local JSON import, optimistic concurrency, and restore.
 - Authenticated provider-job estimate, submit, status, and cancellation APIs with explicit cost confirmation, user/global budget limits, active-job quotas, and idempotency.
-- Redis/RQ worker and private S3-compatible storage services.
+- Redis/RQ worker and private S3-compatible storage services, including scheduler-backed delayed provider polling.
 - Owner-protected generated-asset metadata and short-lived signed-download routes.
 - Documentation, provider research, environment placeholders, and automated tests.
 
@@ -64,7 +64,7 @@ Lyrics Studio now exposes cost-confirmed AI lyrics, instrumental, and full-song 
 
 - **OpenAI Responses:** structured lyrics output with validation of required song sections. Model ID and per-million-token rates are server configuration. It is not a music or singing model.
 - **ElevenLabs Music:** instrumental generation and complete lyric-led song generation with singing direction. The API output is a complete mixed song, not isolated lead-vocal/backing-vocal stems. Real singing quality and intelligibility have not been tested here.
-- **Runway Dev PixVerse V7:** asynchronous text-to-video task submission, polling, cancellation, cost estimation, and S3 persistence. Image-to-video is not enabled in the application.
+- **Runway Dev PixVerse V7:** asynchronous text-to-video task submission, polling, cancellation, cost estimation, and S3 persistence. Runway Gen-4 Turbo image-to-video also has a consent-gated adapter, private source-image proxy, cost estimate, job UI, and output persistence; live provider acceptance is pending.
 
 Speech synthesis is a separate capability and is not used as a substitute for melodic singing. No speech-synthesis adapter is enabled. No real-provider request has been executed.
 
@@ -102,7 +102,7 @@ SQLAlchemy models and the initial Alembic migration define users, revocable sess
 
 `jobs.py` persists owner-scoped jobs, checks adapter capability and live health, verifies project ownership, enforces cost confirmation, rate limits, rolling user/global budgets, active-job limits, and idempotency, then enqueues the durable job ID.
 
-`queueing.py` uses Redis/RQ queue `rebirth-provider-jobs`. `worker.py` validates jobs, polls asynchronous providers, records provider-reported progress, stores results, and persists terminal states. PostgreSQL submission uses a transaction-scoped advisory lock plus an owner-row lock while reserving budgets/quotas and checking idempotency, preventing concurrent submissions from overspending or duplicating a user's job key. The worker has no production Redis service. Automatic retries, stalled-job recovery, dead-letter handling, and durable cancellation for all synchronous providers remain incomplete. Running OpenAI/ElevenLabs synchronous calls cannot be interrupted after submission; the API rejects such cancellation rather than claiming success.
+`queueing.py` uses Redis/RQ queue `rebirth-provider-jobs`. `worker.py` validates and submits provider jobs once, persists the provider task ID and polling origin, then schedules one-shot status checks as delayed RQ jobs with attempt-scoped IDs. `poll_provider_job` checks provider status once and schedules the next bounded-backoff poll; a worker is not held in a two-hour sleep loop. Run the worker with `rq worker --with-scheduler ...` so delayed jobs are promoted. PostgreSQL submission uses a transaction-scoped advisory lock plus an owner-row lock while reserving budgets/quotas and checking idempotency, preventing concurrent submissions from overspending or duplicating a user's job key. The worker has no production Redis service. Stalled-job reconciliation, dead-letter operations, and guaranteed recovery when the scheduler is unavailable remain incomplete. The FFmpeg `/api/render-video` endpoint remains synchronous and still needs a separate durable render-job workflow. Running OpenAI/ElevenLabs synchronous calls cannot be interrupted after submission; the API rejects such cancellation rather than claiming success.
 
 ## Current capability matrix (feature branch code, not deployed proof)
 
@@ -121,7 +121,7 @@ SQLAlchemy models and the initial Alembic migration define users, revocable sess
 | Video import/preview | PARTIAL | Browser-local clips and simple ordering |
 | FFmpeg MP4 concatenation | PARTIAL | Synchronous request; no durable render worker |
 | Text-to-video | PARTIAL | Runway adapter, cost-confirmed job API and Video Editor control; no provider credentials, S3, Redis or real output test |
-| Image-to-video | NOT IMPLEMENTED | No application workflow |
+| Image-to-video | PARTIAL | Runway Gen-4 Turbo adapter, source-image consent, private source proxy, job UI and storage path are implemented; live provider acceptance is pending. |flow |
 | Audio-to-video/lip sync | NOT IMPLEMENTED | No provider workflow, consent capture, or synchronization validation |
 | Project manifest persistence | PARTIAL | Authenticated versioned PostgreSQL API and UI; no live database |
 | Generated media persistence | PARTIAL | S3 service, worker persistence and owner-signed download API; no live bucket |
