@@ -327,8 +327,8 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     const decodedFrames = decodeProgress.split('\n').filter(line => line.startsWith('frame='))
       .map(line => Number(line.slice(6))).filter(Number.isFinite).at(-1) || 0;
     assert(decodedFrames >= 10, `Recorded video decoded to too few frames: ${decodedFrames}`);
-    const [fpsNumerator, fpsDenominator] = String(videoStream.avg_frame_rate || videoStream.r_frame_rate || '30/1').split('/').map(Number);
-    const fps = fpsDenominator ? fpsNumerator / fpsDenominator : 30;
+    const parseFrameRate = value => { const [numerator, denominator] = String(value || '').split('/').map(Number); return denominator > 0 ? numerator / denominator : 0; };
+    const fps = parseFrameRate(videoStream.avg_frame_rate) || parseFrameRate(videoStream.r_frame_rate) || 30;
     const videoDuration = decodedFrames / (fps || 30);
     assert(videoDuration >= 1.0 && videoDuration <= 3.5, `Unexpected decoded video duration: ${videoDuration}`);
     assert(Math.abs(videoDuration - audioDuration) <= 1.0,
