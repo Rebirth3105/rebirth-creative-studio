@@ -126,6 +126,39 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     assert(mixPeak>100,'Rendered mixdown is silent');
     assert(mixPeak>=28000&&mixPeak<=30000, `Default sample-peak normalization did not reach the −1 dBFS target: ${mixPeak}`);
 
+    // Track role tagging, volume/pan automation and category WAV export.
+    await firstTrack.getByLabel('Track type for visualizer-test-tone.wav').selectOption('vocal');
+    await secondTrack.getByLabel('Track type for mixer-test-tone.wav').selectOption('instrumental');
+    const automationTime = firstTrack.getByLabel('Automation time for visualizer-test-tone.wav');
+    const automationGain = firstTrack.getByLabel('Automation volume for visualizer-test-tone.wav');
+    const automationPan = firstTrack.getByLabel('Automation pan for visualizer-test-tone.wav');
+    await automationTime.fill('0.5');
+    await automationGain.fill('50');
+    await automationPan.fill('-50');
+    await firstTrack.getByRole('button', { name: 'Add automation point' }).click();
+    const automationState = await page.evaluate(() => ({
+      role: audioItems[0].role,
+      points: audioItems[0].automation
+    }));
+    assert(automationState.role === 'vocal' && automationState.points.length === 1 &&
+      automationState.points[0].gain === 0.5 && automationState.points[0].pan === -0.5,
+      `Track automation did not persist: ${JSON.stringify(automationState)}`);
+    const vocalExportPromise = page.waitForEvent('download');
+    await page.locator('#exportVocalWav').click();
+    const vocalExport = await vocalExportPromise;
+    const vocalOutput = path.join(tmp, 'rebirth-vocals.wav');
+    await vocalExport.saveAs(vocalOutput);
+    assert(fs.statSync(vocalOutput).size > 100000, 'Vocal category export is unexpectedly small');
+    const vocalProbe = JSON.parse(execFileSync('ffprobe', [
+      '-v', 'error', '-show_entries', 'stream=codec_name,channels,sample_rate',
+      '-of', 'json', vocalOutput
+    ], { encoding: 'utf8' }));
+    const vocalStream = (vocalProbe.streams || [])[0];
+    assert(vocalStream && vocalStream.codec_name === 'pcm_s16le' &&
+      Number(vocalStream.channels) === 2 && Number(vocalStream.sample_rate) === 44100,
+      'Vocal category export is not stereo 44.1 kHz PCM WAV');
+
+
     await page.evaluate(() => {
       activeTranscript = { words: [
         { text: 'timeline', start: 0.35, end: 1.4 },
