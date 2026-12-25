@@ -1049,6 +1049,58 @@ async function uploadVideoClipsToCloud(){
 }
 $('uploadVideoClipsCloud').onclick=uploadVideoClipsToCloud;
 
+function renderSavedRenderSourceOptions(){
+    const select=$('savedRenderSourceAsset');
+    if(!select)return;
+    const previous=select.value;
+    select.replaceChildren();
+    const assets=[
+        ...(project.sourceAssets||[]),
+        ...(project.generatedAssets||[])
+    ].filter(item=>item.id&&['source_video','generated_video','render'].includes(item.kind));
+    if(!assets.length){
+        const option=document.createElement('option');
+        option.value='';
+        option.textContent='No saved video clips found in this project';
+        select.append(option);
+        return;
+    }
+    assets.forEach(item=>{
+        const option=document.createElement('option');
+        option.value=item.id;
+        option.textContent=item.fileName||item.name||('Video '+item.id.slice(0,8));
+        select.append(option);
+    });
+    if(assets.some(item=>item.id===previous))select.value=previous;
+}
+$('addSavedRenderSource').onclick=async()=>{
+    const select=$('savedRenderSourceAsset');
+    renderSavedRenderSourceOptions();
+    const assetId=select.value;
+    if(!assetId){
+        $('renderUploadStatus').textContent='No saved video source is available in this cloud project.';
+        return;
+    }
+    if(videoItems.some(item=>item.cloudAssetId===assetId)){
+        $('renderUploadStatus').textContent='That saved clip is already in the render sequence.';
+        return;
+    }
+    try{
+        const signed=await studioApi('/api/assets/'+encodeURIComponent(assetId)+'/download');
+        const asset=[...(project.sourceAssets||[]),...(project.generatedAssets||[])].find(item=>item.id===assetId);
+        videoItems.push({
+            name:asset?.fileName||asset?.name||'Saved project video',
+            url:signed.url,
+            duration:0,
+            cloudAssetId:assetId
+        });
+        renderVideoTracks();
+        $('renderUploadStatus').textContent='Saved private video clip added to the render sequence.';
+    }catch(error){
+        $('renderUploadStatus').textContent='Could not add saved clip: '+error.message;
+    }
+};
+
 async function showDurableRenderResult(job){
     if(!job.result_asset_id)throw Error('Render completed without a persisted MP4 asset.');
     const download=await studioApi('/api/assets/'+encodeURIComponent(job.result_asset_id)+'/download');
