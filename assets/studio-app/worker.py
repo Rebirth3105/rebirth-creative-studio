@@ -449,6 +449,25 @@ def process_provider_job(job_id: str) -> str:
 
 
 
+
+def render_job_failure_callback(job: Any, connection: Any, exc_type: Any,
+                                exc_value: Any, traceback: Any) -> None:
+    """Mark a render terminally failed only after RQ exhausts bounded retries."""
+    try:
+        parsed_id = uuid.UUID(str(job.args[0]))
+        factory = session_factory(_get_worker_engine())
+        _update_job(
+            factory, parsed_id,
+            state="FAILED",
+            error_code="ffmpeg_render_retries_exhausted",
+            error_message="The render worker exhausted its automatic retry attempts. Check worker diagnostics and retry the render.",
+        )
+    except Exception:
+        # RQ retains the failed job and traceback in its failure registry.
+        # Never let a secondary database error hide the original failure.
+        return
+
+
 def _run_render_command(command: list[str], job_id: uuid.UUID, factory: Any,
                         stderr_path: Path, timeout_seconds: int = 600) -> None:
     """Run FFmpeg while checking durable cancellation and enforcing a deadline."""
@@ -711,11 +730,21 @@ def process_render_job(job_id: str) -> str:
                 pass
         if str(exc) == "cancelled" or _is_cancelled(factory, parsed_id):
             return "CANCELLED"
-        _update_job(
-            factory, parsed_id, state="FAILED",
-            error_code="ffmpeg_render_failed",
-            error_message="FFmpeg could not complete or validate this render. Check the source clips and worker diagnostics.",
-        )
-        return "FAILED"
+        # Keep the durable record retryable. RQ schedules two bounded retries;
+        # its final-failure callback moves the record to FAILED. The output
+        # object is removed above before retrying, so attempts cannot leak assets.
+        with factory() as session:
+            row = session.query(ProviderJobRecord).filter(
+                ProviderJobRecord.id == parsed_id
+            ).with_for_update().first()
+            if row is not None and row.state not in {"CANCELLED", "COMPLETED", "FAILED"}:
+                result_data = dict(row.result_json or {})
+                result_data["render_retry_count"] = int(result_data.get("render_retry_count", 0)) + 1
+                row.result_json = result_data
+                row.state = "QUEUED"
+                row.error_code = "ffmpeg_render_retrying"
+                row.error_message = "A temporary render failure occurred. The worker will retry automatically."
+                session.commit()
+        raise
 
 
