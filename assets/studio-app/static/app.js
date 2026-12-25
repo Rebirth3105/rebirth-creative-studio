@@ -130,88 +130,146 @@ if($('makeLyrics')){
 }
 
 /* HUMAN VOCAL RECORDING */
+let recordingStream=null;
+let takePlayback=null;
+
+async function refreshMicrophoneInputs(){
+    const select=$('microphoneInput');
+    if(!select||!navigator.mediaDevices?.enumerateDevices)return;
+    try{
+        const devices=await navigator.mediaDevices.enumerateDevices();
+        const inputs=devices.filter(device=>device.kind==='audioinput');
+        const selected=select.value;
+        select.innerHTML='';
+        const fallback=document.createElement('option');
+        fallback.value='';
+        fallback.textContent='Default microphone';
+        select.append(fallback);
+        inputs.forEach((device,index)=>{
+            const option=document.createElement('option');
+            option.value=device.deviceId;
+            option.textContent=device.label||`Microphone ${index+1}`;
+            select.append(option);
+        });
+        if(inputs.some(device=>device.deviceId===selected))select.value=selected;
+    }catch(error){
+        setStatus('micStatus','Microphone list unavailable. The default input can still be used.');
+    }
+}
+
+if(navigator.mediaDevices?.addEventListener){
+    navigator.mediaDevices.addEventListener('devicechange',refreshMicrophoneInputs);
+}
+refreshMicrophoneInputs();
 
 $('recordBtn').onclick=async()=>{
+    const button=$('recordBtn');
+    button.disabled=true;
     try{
-        if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){
-            throw Error('This browser does not support microphone recording. Try a current Safari or Chrome over HTTPS/localhost.');
+        if(!window.isSecureContext){
+            throw Error('Microphone access requires a secure HTTPS page. Open the REBIRTH staging link directly in your browser.');
         }
+        if(!navigator.mediaDevices?.getUserMedia){
+            throw Error('This browser or embedded preview does not expose microphone access. Open the studio directly in Chrome or Safari.');
+        }
+        if(!window.MediaRecorder){
+            throw Error('This browser does not support MediaRecorder. Update Chrome or Safari to record audio.');
+        }
+        const deviceId=$('microphoneInput')?.value;
+        const audio=deviceId?{deviceId:{exact:deviceId},echoCancellation:false,noiseSuppression:false,autoGainControl:false}:{echoCancellation:false,noiseSuppression:false,autoGainControl:false};
+        recordingStream=await navigator.mediaDevices.getUserMedia({audio});
+        await refreshMicrophoneInputs();
 
-        const stream=await navigator.mediaDevices.getUserMedia({
-            audio:{
-                echoCancellation:false,
-                noiseSuppression:false,
-                autoGainControl:false
-            }
-        });
-
-        const mime=[
-            'audio/webm;codecs=opus',
-            'audio/mp4',
-            'audio/webm'
-        ].find(t=>MediaRecorder.isTypeSupported(t));
-
-        recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
+        const mimeCandidates=['audio/webm;codecs=opus','audio/mp4;codecs=mp4a.40.2','audio/mp4','audio/webm'];
+        const mime=mimeCandidates.find(type=>MediaRecorder.isTypeSupported?.(type));
+        recorder=new MediaRecorder(recordingStream,mime?{mimeType:mime}:undefined);
         recordChunks=[];
+        recordedBlob=null;
+        if(recordedUrl){URL.revokeObjectURL(recordedUrl);recordedUrl=null;}
+        $('playTake').disabled=true;
+        $('downloadTake').disabled=true;
 
-        recorder.ondataavailable=e=>{
-            if(e.data.size)recordChunks.push(e.data);
+        recorder.ondataavailable=event=>{
+            if(event.data?.size)recordChunks.push(event.data);
         };
-
+        recorder.onerror=event=>{
+            setStatus('micStatus',event.error?.message||'The browser reported a recording error.');
+            if(recorder&&recorder.state!=='inactive')recorder.stop();
+        };
         recorder.onstop=()=>{
-            recordedBlob=new Blob(recordChunks,{type:recorder.mimeType||'audio/webm'});
-            recordedUrl=URL.createObjectURL(recordedBlob);
-
-            const take={
-                name:`Human vocal take ${takes.length+1}`,
-                blob:recordedBlob,
-                url:recordedUrl,
-                type:recordedBlob.type
-            };
-
-            takes.push(take);
-            renderTakes();
-            stream.getTracks().forEach(t=>t.stop());
-
-            $('playTake').disabled=false;
-            $('downloadTake').disabled=false;
-
-            setStatus('micStatus','Recording saved in this tab. Download it to keep a permanent copy.');
+            clearInterval(timerInt);
+            recordedBlob=new Blob(recordChunks,{type:recorder?.mimeType||recordChunks[0]?.type||'application/octet-stream'});
+            if(!recordedBlob.size){
+                setStatus('micStatus','No audio data was captured. Check microphone permission and input selection, then try again.');
+            }else{
+                recordedUrl=URL.createObjectURL(recordedBlob);
+                const take={name:`Human vocal take ${takes.length+1}`,blob:recordedBlob,url:recordedUrl,type:recordedBlob.type};
+                takes.push(take);
+                renderTakes();
+                $('playTake').disabled=false;
+                $('downloadTake').disabled=false;
+                setStatus('micStatus',`Recording captured successfully (${(recordedBlob.size/1024).toFixed(1)} KB). Download it or add it to Audio Editor.`);
+            }
+            recordingStream?.getTracks().forEach(track=>track.stop());
+            recordingStream=null;
+            $('recordBtn').disabled=false;
+            $('pauseRecordBtn').disabled=true;
+            $('pauseRecordBtn').textContent='Ⅱ Pause';
+            $('stopBtn').disabled=true;
         };
 
         recorder.start(250);
         seconds=0;
         $('timer').textContent='00:00';
-
-        timerInt=setInterval(()=>{
-            $('timer').textContent=fmt(++seconds);
-        },1000);
-
-        $('recordBtn').disabled=true;
+        timerInt=setInterval(()=>{$('timer').textContent=fmt(++seconds);},1000);
         $('stopBtn').disabled=false;
-        setStatus('micStatus','Recording from your real microphone…');
+        $('pauseRecordBtn').disabled=false;
+        setStatus('micStatus','Recording from your real microphone. Speak or sing now; press Pause or Stop when finished.');
+    }catch(error){
+        recordingStream?.getTracks().forEach(track=>track.stop());
+        recordingStream=null;
+        button.disabled=false;
+        let message=error?.message||'Microphone recording could not start.';
+        if(error?.name==='NotAllowedError'||error?.name==='PermissionDeniedError')message='Microphone permission was denied. Allow microphone access for this site in your browser settings, then reload.';
+        if(error?.name==='NotFoundError'||error?.name==='DevicesNotFoundError')message='No microphone was found. Connect or enable a microphone and try again.';
+        if(error?.name==='NotReadableError'||error?.name==='TrackStartError')message='The microphone is busy or unavailable. Close other apps using it and try again.';
+        if(error?.name==='OverconstrainedError')message='The selected microphone is unavailable. Choose Default microphone and try again.';
+        setStatus('micStatus',message);
+    }
+};
 
-    }catch(e){
-        setStatus('micStatus',e.message);
+$('pauseRecordBtn').onclick=()=>{
+    if(!recorder)return;
+    if(recorder.state==='recording'){
+        recorder.pause();
+        clearInterval(timerInt);
+        $('pauseRecordBtn').textContent='▶ Resume';
+        setStatus('micStatus','Recording paused. Resume when ready, or stop to save this take.');
+    }else if(recorder.state==='paused'){
+        recorder.resume();
+        $('pauseRecordBtn').textContent='Ⅱ Pause';
+        timerInt=setInterval(()=>{$('timer').textContent=fmt(++seconds);},1000);
+        setStatus('micStatus','Recording resumed from your microphone.');
     }
 };
 
 $('stopBtn').onclick=()=>{
-    if(recorder&&recorder.state!=='inactive'){
-        recorder.stop();
-        clearInterval(timerInt);
-    }
-    $('recordBtn').disabled=false;
-    $('stopBtn').disabled=true;
+    if(recorder&&recorder.state!=='inactive')recorder.stop();
 };
 
-$('playTake').onclick=()=>{
-    if(recordedUrl)new Audio(recordedUrl).play();
+$('playTake').onclick=async()=>{
+    if(!recordedUrl)return;
+    try{
+        if(takePlayback){takePlayback.pause();takePlayback.currentTime=0;}
+        takePlayback=new Audio(recordedUrl);
+        await takePlayback.play();
+    }catch(error){setStatus('micStatus','Playback could not start. Use the audio player beside the saved take.');}
 };
 
 $('downloadTake').onclick=()=>{
     if(recordedBlob){
-        downloadBlob(recordedBlob,`rebirth-vocal-${Date.now()}.${recordedBlob.type.includes('mp4')?'m4a':'webm'}`);
+        const ext=recordedBlob.type.includes('mp4')?'m4a':recordedBlob.type.includes('webm')?'webm':'audio';
+        downloadBlob(recordedBlob,`rebirth-vocal-${Date.now()}.${ext}`);
     }
 };
 
