@@ -23,6 +23,9 @@
 <h3>Cloud render queue</h3>
 <p>Upload selected clips to your private project storage, then render them on the background FFmpeg worker. The job remains in your project history if you close this page.</p>
 <label><input id="renderSourceRights" type="checkbox"> I confirm that I own or have permission to store and process these video clips in my private project.</label>
+<label for="savedRenderSourceAsset">Reuse a video clip already saved in this cloud project</label>
+<select id="savedRenderSourceAsset" class="field"><option value="">Save or upload a source clip first</option></select>
+<button id="addSavedRenderSource">Add saved clip to render sequence</button>
 <button id="uploadVideoClipsCloud">Upload selected clips to private project storage</button>
 <p id="renderUploadStatus" class="muted" aria-live="polite">Sign in and save this project before uploading source clips.</p>
 <div class="controls">
