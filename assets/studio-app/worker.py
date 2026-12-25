@@ -590,7 +590,7 @@ def process_render_job(job_id: str) -> str:
                 if not video_streams:
                     raise RuntimeError("A source clip does not contain a readable video stream.")
                 source_duration = float((probe_data.get("format") or {}).get("duration", 0))
-                if source_duration <= 0 or source_duration > 600:
+                if source_duration < 1 or source_duration > 600:
                     raise RuntimeError("Each source clip must have a duration between 1 second and 10 minutes.")
                 if any(int(item.get("width", 0)) > 3840 or int(item.get("height", 0)) > 2160
                        or int(item.get("width", 0)) <= 0 or int(item.get("height", 0)) <= 0
@@ -648,8 +648,11 @@ def process_render_job(job_id: str) -> str:
             video_streams = [item for item in streams if item.get("codec_type") == "video"]
             duration = float((metadata.get("format") or {}).get("duration", 0))
             size_bytes = output_path.stat().st_size
-            if not video_streams or duration <= 0 or size_bytes <= 0 or size_bytes > 500 * 1024 * 1024:
-                raise RuntimeError("The MP4 output failed media validation or exceeded 500 MiB.")
+            duration_tolerance = max(1.0, total_source_duration * 0.02)
+            if (not video_streams or duration <= 0
+                    or abs(duration - total_source_duration) > duration_tolerance
+                    or size_bytes <= 0 or size_bytes > 500 * 1024 * 1024):
+                raise RuntimeError("The MP4 output failed stream, duration or 500 MiB size validation.")
             _update_job(factory, parsed_id, state="RUNNING", progress=Decimal("95"))
             digest = hashlib.sha256()
             with output_path.open("rb") as rendered:
