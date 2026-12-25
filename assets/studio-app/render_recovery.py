@@ -73,10 +73,9 @@ def reconcile_stale_render_jobs(
                     updated = updated.replace(tzinfo=timezone.utc)
                 age = current - updated
                 stale_after = QUEUED_STALE_AFTER if row.state == "QUEUED" else RUNNING_STALE_AFTER
-                if age < stale_after:
-                    counts["too_recent"] += 1
-                    continue
 
+                # Inspect RQ before the age cutoff. A recent database timestamp
+                # must not hide a live queue entry from the duplicate guard.
                 original_id = f"rebirth-render-{row.id}"
                 existing = queue.fetch_job(original_id)
                 status = _status(existing)
@@ -91,6 +90,10 @@ def reconcile_stale_render_jobs(
                     if not orphaned_started:
                         counts["active"] += 1
                         continue
+
+                if age < stale_after:
+                    counts["too_recent"] += 1
+                    continue
 
                 # Use monotonically increasing recovery IDs; never overwrite a
                 # possibly retained failed/finished RQ job record.
