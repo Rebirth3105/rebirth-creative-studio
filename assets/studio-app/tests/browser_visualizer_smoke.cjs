@@ -292,7 +292,7 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     // decoded video frames instead of trusting container duration metadata.
     const probe = JSON.parse(execFileSync('ffprobe', [
       '-v', 'error', '-count_frames',
-      '-show_entries', 'stream=codec_type,codec_name,nb_read_frames,r_frame_rate',
+      '-show_entries', 'stream=codec_type,codec_name,nb_read_frames,r_frame_rate,avg_frame_rate,duration',
       '-of', 'json', output
     ], { encoding: 'utf8' }));
     const streams = probe.streams || [];
@@ -327,7 +327,7 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     const decodedFrames = decodeProgress.split('\n').filter(line => line.startsWith('frame='))
       .map(line => Number(line.slice(6))).filter(Number.isFinite).at(-1) || 0;
     assert(decodedFrames >= 10, `Recorded video decoded to too few frames: ${decodedFrames}`);
-    const [fpsNumerator, fpsDenominator] = String(videoStream.r_frame_rate || '30/1').split('/').map(Number);
+    const [fpsNumerator, fpsDenominator] = String(videoStream.avg_frame_rate || videoStream.r_frame_rate || '30/1').split('/').map(Number);
     const fps = fpsDenominator ? fpsNumerator / fpsDenominator : 30;
     const videoDuration = decodedFrames / (fps || 30);
     assert(videoDuration >= 1.0 && videoDuration <= 3.5, `Unexpected decoded video duration: ${videoDuration}`);
