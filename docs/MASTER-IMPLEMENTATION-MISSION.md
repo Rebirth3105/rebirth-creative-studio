@@ -30,7 +30,7 @@ This document is the single acceptance contract for the platform audit and imple
 | Text-to-video | Runway text-to-video adapter and job orchestration on feature branch. | Real MP4 generation, provider task lifecycle, cancellation semantics, private asset persistence, decode/ffprobe validation, aspect ratio/duration checks and cost disclosure. |
 | Image-to-video | Runway Gen-4 Turbo vertical slice implemented on the feature branch. | Owned JPEG/PNG source, image-specific provider consent, short-lived private HTTPS source proxy with GET/HEAD and revocation checks, server-side estimate, asynchronous job UI, private output persistence. Live provider artifact acceptance remains pending. |
 | Audio-to-video | Local non-AI Web Audio/canvas visualizer; provider consent foundation but no compatible audio-to-video adapter. | Repair and verify audio-bearing visualizer; then implement a separately labelled AI audio-to-video provider only if an actual supported API exists. Verify sync and audio presence. |
-| Video studio | Browser timeline/preview and synchronous FFmpeg render endpoint; visualizer creates WebM. | Timeline editing, clip trim/order, transitions, audio mixing, captions/subtitles, aspect ratios, asynchronous durable render jobs, MP4/H.264 + AAC output, retries and decode verification. |
+| Video studio | Browser timeline/preview, private source-video uploads and durable FFmpeg render-job API/worker; visualizer creates WebM. | Live background-worker execution, persistent MP4 output acceptance, retry/recovery and restart validation; transitions, captions/subtitles, aspect ratios and richer timeline editing. |
 | Projects | Local browser project metadata plus feature-branch authenticated PostgreSQL manifests, revisions and private asset foundations. | Durable project recovery, media asset relinking, version restore, deletion/export, owner isolation, restart recovery and backup/restore drills. |
 | Deployment/security | Feature-branch auth, job, storage, consent and migration foundations. Production remains unchanged. | Staging-first infrastructure, secrets validation, migrations, worker health, observability, retention/deletion, rate limits, security scans, rollback and real-device acceptance. |
 
@@ -74,7 +74,7 @@ Provider generation now submits the external task once, persists its provider ta
 
 Latest completed Python suite for the durable-polling change passed compilation, unit tests, offline PostgreSQL migration validation, and browser JavaScript syntax checks. CodeQL and Chromium visualizer checks are tracked separately until their latest runs complete.
 
-**Boundary:** This work improves asynchronous provider-job lifecycle management. The existing FFmpeg `POST /api/render-video` endpoint is still synchronous; a separate durable FFmpeg render-job API, progress/cancel/retry lifecycle, and decoded artifact acceptance remain outstanding. Scheduler outage reconciliation and dead-letter operations also remain outstanding.
+**Boundary:** Durable FFmpeg rendering is now implemented on the feature branch using existing persistent job records, private source assets and Redis/RQ. CI and real background-worker artifact acceptance are pending. The legacy `POST /api/render-video` endpoint remains synchronous for compatibility. Scheduler outage reconciliation, stalled-job recovery and dead-letter operations remain outstanding.
 
 ## Implementation sequence
 
@@ -98,7 +98,7 @@ Latest completed Python suite for the durable-polling change passed compilation,
 
 ### Phase 3 — Audio and video post-production
 - Build non-destructive multitrack audio operations and real mixdown.
-- Move FFmpeg rendering to durable background jobs with progress, cancellation, retry/recovery and bounded resource use.
+- Verify durable FFmpeg rendering end-to-end with a real worker, private object storage, persisted MP4 decode/playback, cancellation and restart recovery; then add retry/reconciliation and dead-letter operations.
 - Add captions, subtitle timing, audio ducking, transitions and export profiles.
 - Verify every output with FFprobe/FFmpeg and playback tests.
 
