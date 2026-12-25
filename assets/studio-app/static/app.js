@@ -23,7 +23,7 @@ function setStatus(id,msg){
 function persist(){
     if(!project.cloudManifestOnly){
         project.tracks=[
-            ...audioItems.map(x=>({name:x.name,type:'audio',duration:x.duration||0,sourceDuration:x.sourceDuration||x.duration||0,trimStart:x.trimStart||0,trimEnd:x.trimEnd??(x.sourceDuration||x.duration||0),fadeIn:x.fadeIn||0,fadeOut:x.fadeOut||0,startOffset:x.startOffset||0,gain:x.gain??1,pan:x.pan||0,muted:!!x.muted,solo:!!x.solo})),
+            ...audioItems.map(x=>({name:x.name,type:'audio',duration:x.duration||0,sourceDuration:x.sourceDuration||x.duration||0,trimStart:x.trimStart||0,trimEnd:x.trimEnd??(x.sourceDuration||x.duration||0),fadeIn:x.fadeIn||0,fadeOut:x.fadeOut||0,bass:x.bass||0,mid:x.mid||0,treble:x.treble||0,compressor:!!x.compressor,reverb:x.reverb||0,delay:x.delay||0,startOffset:x.startOffset||0,gain:x.gain??1,pan:x.pan||0,muted:!!x.muted,solo:!!x.solo})),
             ...videoItems.map(x=>({name:x.name,type:'video',duration:x.duration||0}))
         ];
     }
@@ -429,6 +429,28 @@ $('audioFiles').onchange=async e=>{
     e.target.value='';
 };
 
+function createTrackEffects(context,input,output,item){
+    const low=context.createBiquadFilter();low.type='lowshelf';low.frequency.value=120;low.gain.value=Number(item.bass)||0;
+    const mid=context.createBiquadFilter();mid.type='peaking';mid.frequency.value=1000;mid.Q.value=0.8;mid.gain.value=Number(item.mid)||0;
+    const high=context.createBiquadFilter();high.type='highshelf';high.frequency.value=8000;high.gain.value=Number(item.treble)||0;
+    const comp=context.createDynamicsCompressor();
+    comp.threshold.value=item.compressor?-24:0;comp.knee.value=item.compressor?20:0;comp.ratio.value=item.compressor?3:1;comp.attack.value=0.003;comp.release.value=0.22;
+    const envelope=context.createGain();
+    const reverb=context.createConvolver();
+    const impulse=context.createBuffer(2,Math.floor(context.sampleRate*1.6),context.sampleRate);
+    for(let ch=0;ch<2;ch++){const data=impulse.getChannelData(ch);for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*Math.pow(1-i/data.length,3);}
+    reverb.buffer=impulse;
+    const reverbWet=context.createGain();reverbWet.gain.value=Math.max(0,Math.min(.5,Number(item.reverb)||0));
+    const delay=context.createDelay(1);delay.delayTime.value=.28;
+    const feedback=context.createGain();feedback.gain.value=.22;
+    const delayWet=context.createGain();delayWet.gain.value=Math.max(0,Math.min(.5,Number(item.delay)||0));
+    input.connect(low);low.connect(mid);mid.connect(high);high.connect(comp);
+    comp.connect(envelope);
+    comp.connect(reverb);reverb.connect(reverbWet);reverbWet.connect(envelope);
+    comp.connect(delay);delay.connect(feedback);feedback.connect(delay);delay.connect(delayWet);delayWet.connect(envelope);
+    envelope.connect(output);
+    return {low,mid,high,compressor:comp,envelope,reverb,reverbWet,delay,feedback,delayWet};
+}
 function ensureProjectAudioNodes(item){
     if(!item.player){
         item.player=new Audio(item.url);item.player.preload='auto';
@@ -437,9 +459,10 @@ function ensureProjectAudioNodes(item){
     if(!item.sourceNode){
         item.sourceNode=projectAudioContext.createMediaElementSource(item.player);
         item.gainNode=projectAudioContext.createGain();
-        item.envelopeNode=projectAudioContext.createGain();
         item.panNode=projectAudioContext.createStereoPanner();
-        item.sourceNode.connect(item.gainNode);item.gainNode.connect(item.envelopeNode);item.envelopeNode.connect(item.panNode);item.panNode.connect(projectAudioContext.destination);
+        item.sourceNode.connect(item.gainNode);
+        item.effects=createTrackEffects(projectAudioContext,item.gainNode,item.panNode,item);
+        item.envelopeNode=item.effects.envelope;item.panNode.connect(projectAudioContext.destination);
     }
     applyProjectTrackMix(item);
 }
@@ -448,6 +471,7 @@ function applyProjectTrackMix(item){
     const hasSolo=audioItems.some(track=>track.solo);
     item.gainNode.gain.value=(item.muted||(hasSolo&&!item.solo))?0:Number(item.gain??1);
     item.panNode.pan.value=Math.max(-1,Math.min(1,Number(item.pan)||0));
+    if(item.effects){item.effects.low.gain.value=Number(item.bass)||0;item.effects.mid.gain.value=Number(item.mid)||0;item.effects.high.gain.value=Number(item.treble)||0;item.effects.compressor.threshold.value=item.compressor?-24:0;item.effects.compressor.knee.value=item.compressor?20:0;item.effects.compressor.ratio.value=item.compressor?3:1;item.effects.reverbWet.gain.value=Math.max(0,Math.min(.5,Number(item.reverb)||0));item.effects.delayWet.gain.value=Math.max(0,Math.min(.5,Number(item.delay)||0));}
 }
 function projectDuration(){return Math.max(0,...audioItems.map(x=>(Number(x.startOffset)||0)+(Number(x.duration)||Math.max(0,(Number(x.trimEnd??x.sourceDuration??0)||0)-(Number(x.trimStart)||0)))));}
 function applyProjectTrackEnvelope(item,projectTime){
@@ -534,7 +558,7 @@ function renderTracks(){
     panel.append(heading,scrubber,ruler);
     el.append(panel);
     audioItems.forEach((x,i)=>{
-        x.sourceDuration=Number(x.sourceDuration)||Number(x.duration)||0;x.trimStart=Math.max(0,Number(x.trimStart)||0);x.trimEnd=Number(x.trimEnd??x.sourceDuration);if(!Number.isFinite(x.trimEnd)||x.trimEnd>x.sourceDuration)x.trimEnd=x.sourceDuration;if(x.trimEnd<=x.trimStart){x.trimStart=0;x.trimEnd=x.sourceDuration;}x.duration=Math.max(0,x.trimEnd-x.trimStart);x.fadeIn=Math.min(x.duration,Math.max(0,Number(x.fadeIn)||0));x.fadeOut=Math.min(x.duration,Math.max(0,Number(x.fadeOut)||0));x.startOffset=Number(x.startOffset)||0;x.gain=Number(x.gain??1);x.pan=Number(x.pan)||0;x.muted=!!x.muted;x.solo=!!x.solo;
+        x.sourceDuration=Number(x.sourceDuration)||Number(x.duration)||0;x.trimStart=Math.max(0,Number(x.trimStart)||0);x.trimEnd=Number(x.trimEnd??x.sourceDuration);if(!Number.isFinite(x.trimEnd)||x.trimEnd>x.sourceDuration)x.trimEnd=x.sourceDuration;if(x.trimEnd<=x.trimStart){x.trimStart=0;x.trimEnd=x.sourceDuration;}x.duration=Math.max(0,x.trimEnd-x.trimStart);x.fadeIn=Math.min(x.duration,Math.max(0,Number(x.fadeIn)||0));x.fadeOut=Math.min(x.duration,Math.max(0,Number(x.fadeOut)||0));x.bass=Number(x.bass)||0;x.mid=Number(x.mid)||0;x.treble=Number(x.treble)||0;x.compressor=!!x.compressor;x.reverb=Math.max(0,Math.min(.5,Number(x.reverb)||0));x.delay=Math.max(0,Math.min(.5,Number(x.delay)||0));x.startOffset=Number(x.startOffset)||0;x.gain=Number(x.gain??1);x.pan=Number(x.pan)||0;x.muted=!!x.muted;x.solo=!!x.solo;
         const row=document.createElement('div');row.className='track audio-timeline-track';
         const name=document.createElement('span');name.className='track-name';name.textContent=x.name;
         const offset=document.createElement('label');offset.className='track-offset';offset.textContent='Start';
@@ -565,7 +589,11 @@ function renderTracks(){
         const split=document.createElement('button');split.type='button';split.textContent='Split at playhead';split.setAttribute('aria-label','Split '+x.name+' at playhead');split.onclick=()=>{const local=projectPlayback.offset-x.startOffset;if(local<.05||local>x.duration-.05){setStatus('audioStatus','Move the project playhead inside this clip before splitting.');return;}stopProjectPlayback();const sourceSplit=x.trimStart+local;const right={...x,name:x.name+' (split)',startOffset:projectPlayback.offset,trimStart:sourceSplit,trimEnd:x.trimEnd,duration:x.trimEnd-sourceSplit,fadeIn:0,fadeOut:x.fadeOut,player:null,sourceNode:null,gainNode:null,envelopeNode:null,panNode:null};x.trimEnd=sourceSplit;x.duration=local;x.fadeOut=0;audioItems.splice(i+1,0,right);renderTracks();persist();setStatus('audioStatus','Clip split non-destructively at '+projectPlayback.offset.toFixed(2)+' seconds.');};
         const remove=document.createElement('button');remove.type='button';remove.textContent='Remove';remove.onclick=()=>{if(x.player){x.player.pause();x.player.src='';}audioItems.splice(i,1);renderTracks();persist();};
         edits.append(trimStartLabel,trimEndLabel,fadeInLabel,fadeOutLabel,split);
-        row.append(name,offset,meta,lane,mix,mute,solo,edits,remove);el.append(row);
+        const fx=document.createElement('div');fx.className='track-effects-controls';
+        const addFxRange=(label,key,min,max,step,suffix)=>{const wrap=document.createElement('label');wrap.textContent=label;const input=document.createElement('input');input.type='range';input.min=String(min);input.max=String(max);input.step=String(step);input.value=String(x[key]??0);input.setAttribute('aria-label',label+' for '+x.name);const out=document.createElement('output');out.textContent=Number(x[key]??0).toFixed(suffix==='dB'?1:2)+suffix;input.oninput=()=>{x[key]=Number(input.value);out.textContent=Number(x[key]).toFixed(suffix==='dB'?1:2)+suffix;ensureProjectAudioNodes(x);applyProjectTrackMix(x);persist();};wrap.append(input,out);fx.append(wrap);};
+        addFxRange('Bass','bass',-12,12,.5,'dB');addFxRange('Mid','mid',-12,12,.5,'dB');addFxRange('Treble','treble',-12,12,.5,'dB');addFxRange('Reverb','reverb',0,.5,.01,'');addFxRange('Delay','delay',0,.5,.01,'');
+        const compLabel=document.createElement('label');const comp=document.createElement('input');comp.type='checkbox';comp.checked=!!x.compressor;comp.setAttribute('aria-label','Compressor for '+x.name);comp.onchange=()=>{x.compressor=comp.checked;ensureProjectAudioNodes(x);applyProjectTrackMix(x);persist();};compLabel.append(comp,document.createTextNode('Compressor'));fx.append(compLabel);
+        row.append(name,offset,meta,lane,mix,mute,solo,edits,fx,remove);el.append(row);
     });
     persist();
 }
@@ -754,7 +782,7 @@ $('exportWav').onclick=async()=>{
             const trimEnd=Math.max(trimStart,Math.min(buffer.duration,Number(item.trimEnd??buffer.duration)));
             const clipDuration=Math.min(trimEnd-trimStart,total-offset);
             if(clipDuration<=0)return;
-            const envelope=offline.createGain();gain.connect(envelope);envelope.connect(pan);pan.connect(offline.destination);
+            const fx=createTrackEffects(offline,gain,pan,item);const envelope=fx.envelope;pan.connect(offline.destination);
             const fadeIn=Math.min(clipDuration,Math.max(0,Number(item.fadeIn)||0));
             const fadeOut=Math.min(clipDuration,Math.max(0,Number(item.fadeOut)||0));
             envelope.gain.setValueAtTime(fadeIn>0?0:1,offset);
