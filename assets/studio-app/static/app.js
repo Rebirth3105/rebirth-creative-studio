@@ -2,7 +2,7 @@ const $=id=>document.getElementById(id);
 
 let project={name:'Untitled Project',created:new Date().toISOString(),tracks:[],lyrics:'',songTitle:''};
 let takes=[],audioItems=[],videoItems=[],recorder=null,recordChunks=[],recordedBlob=null,recordedUrl=null,timerInt=null,seconds=0,activeAudio=null;
-let projectAudioContext=null,projectPlayback={playing:false,startedAt:0,offset:0,frame:0};
+let projectAudioContext=null,projectMasterBus=null,projectPlayback={playing:false,startedAt:0,offset:0,frame:0};
 let visualizerContext=null,visualizerSource=null,visualizerAnalyser=null,visualizerFrame=null,visualizerRecorder=null,visualizerChunks=[],visualizerCanvasStream=null,visualizerAudioDestination=null,visualizerLastBlob=null,visualizerLastUrl=null,visualizerRecordedDuration=0;
 
 function nav(view){
@@ -27,6 +27,7 @@ function persist(){
             ...videoItems.map(x=>({name:x.name,type:'video',duration:x.duration||0}))
         ];
     }
+    project.masterGainDb=Number(project.masterGainDb??0);project.masterLimiterEnabled=project.masterLimiterEnabled!==false;project.masterLimiterCeilingDb=Number(project.masterLimiterCeilingDb??-1);
     project.lyrics=$('lyricsText').value;
     project.songTitle=$('songTitle').value;
     localStorage.setItem('rebirthStudioProject',JSON.stringify(project));
@@ -40,6 +41,7 @@ function loadLocal(){
             project=p;
             $('lyricsText').value=p.lyrics||'';
             $('songTitle').value=p.songTitle||'';
+            syncMasterControls();
         }
     }catch(e){}
 }
@@ -451,21 +453,46 @@ function createTrackEffects(context,input,output,item){
     envelope.connect(output);
     return {low,mid,high,compressor:comp,envelope,reverb,reverbWet,delay,feedback,delayWet};
 }
+function createMasterBus(context,settings=project){
+    const input=context.createGain();
+    const limiter=context.createDynamicsCompressor();
+    const output=context.destination;
+    const bus={input,limiter};
+    input.connect(limiter);limiter.connect(output);
+    applyMasterSettings(bus,settings);
+    return bus;
+}
+function applyMasterSettings(bus,settings=project){
+    if(!bus)return;
+    const gainDb=Math.max(-12,Math.min(6,Number(settings.masterGainDb)||0));
+    bus.input.gain.value=Math.pow(10,gainDb/20);
+    const enabled=settings.masterLimiterEnabled!==false;
+    const ceiling=Math.max(-6,Math.min(-1,Number(settings.masterLimiterCeilingDb??-1)));
+    bus.limiter.threshold.value=enabled?ceiling:0;
+    bus.limiter.knee.value=enabled?0:0;
+    bus.limiter.ratio.value=enabled?20:1;
+    bus.limiter.attack.value=.003;
+    bus.limiter.release.value=.12;
+}
 function ensureProjectAudioNodes(item){
     if(!item.player){
         item.player=new Audio(item.url);item.player.preload='auto';
     }
     if(!projectAudioContext)projectAudioContext=new (window.AudioContext||window.webkitAudioContext)();
+    if(!projectMasterBus)projectMasterBus=createMasterBus(projectAudioContext,project);
     if(!item.sourceNode){
         item.sourceNode=projectAudioContext.createMediaElementSource(item.player);
         item.gainNode=projectAudioContext.createGain();
         item.panNode=projectAudioContext.createStereoPanner();
         item.sourceNode.connect(item.gainNode);
         item.effects=createTrackEffects(projectAudioContext,item.gainNode,item.panNode,item);
-        item.envelopeNode=item.effects.envelope;item.panNode.connect(projectAudioContext.destination);
+        item.envelopeNode=item.effects.envelope;item.panNode.connect(projectMasterBus.input);
     }
     applyProjectTrackMix(item);
 }
+function applyMasterControls(){project.masterGainDb=Number($('masterGain')?.value??0);project.masterLimiterEnabled=$('masterLimiter')?.checked!==false;project.masterLimiterCeilingDb=Number($('masterLimiterCeiling')?.value??-1);if(projectMasterBus)applyMasterSettings(projectMasterBus,project);persist();const readout=$('masterGainReadout');if(readout)readout.textContent=project.masterGainDb.toFixed(1)+' dB';}
+['masterGain','masterLimiter','masterLimiterCeiling'].forEach(id=>$(id)?.addEventListener('input',applyMasterControls));
+function syncMasterControls(){if($('masterGain'))$('masterGain').value=String(project.masterGainDb??0);if($('masterLimiter'))$('masterLimiter').checked=project.masterLimiterEnabled!==false;if($('masterLimiterCeiling'))$('masterLimiterCeiling').value=String(project.masterLimiterCeilingDb??-1);const readout=$('masterGainReadout');if(readout)readout.textContent=Number(project.masterGainDb??0).toFixed(1)+' dB';if(projectMasterBus)applyMasterSettings(projectMasterBus,project);}
 function automationValue(points,time,key,fallback){if(!points||!points.length)return fallback;if(time<=Number(points[0].time))return Number(points[0][key]);for(let i=1;i<points.length;i++){const left=points[i-1],right=points[i];if(time<=Number(right.time)){const span=Number(right.time)-Number(left.time);const ratio=span>0?(time-Number(left.time))/span:1;return Number(left[key])+(Number(right[key])-Number(left[key]))*ratio;}}return Number(points[points.length-1][key]);}
 function applyProjectTrackAutomation(item,projectTime){const local=projectTime-(Number(item.startOffset)||0);const points=item.automation||[];const gain=automationValue(points,local,'gain',1);const pan=automationValue(points,local,'pan',Number(item.pan)||0);const hasSolo=audioItems.some(track=>track.solo);if(item.gainNode)item.gainNode.gain.value=(item.muted||(hasSolo&&!item.solo)?0:Number(item.gain??1))*gain;if(item.panNode)item.panNode.pan.value=Math.max(-1,Math.min(1,pan));}
 function applyProjectTrackMix(item){
@@ -512,7 +539,7 @@ async function startProjectPlayback(offset=0){
     projectPlayback.offset=Math.max(0,Number(offset)||0);
     projectPlayback.startedAt=projectAudioContext.currentTime-projectPlayback.offset;
     projectPlayback.playing=true;
-    for(const item of selectedItems){
+    for(const item of audioItems){
         const start=Number(item.startOffset)||0;
         if(projectPlayback.offset>=start&&projectPlayback.offset<start+(item.duration||0)){
             item.player.currentTime=Math.min(Number(item.trimEnd??item.sourceDuration??item.duration),(Number(item.trimStart)||0)+Math.max(0,projectPlayback.offset-start));
@@ -781,6 +808,7 @@ async function exportAudioSet(mode){
         if(!Offline)throw Error('Offline audio rendering is not supported by this browser.');
         const renderOne=async tracks=>{
             const offline=new Offline(2,frames,sampleRate);
+            const offlineMaster=mode==='stems'?null:createMasterBus(offline,project);
             tracks.forEach(({item,buffer})=>{
                 if((item.muted&&mode!=='stems')||(soloExists&&!item.solo))return;
                 const offset=Math.max(0,Number(item.startOffset)||0);
@@ -793,7 +821,7 @@ async function exportAudioSet(mode){
                 const trimEnd=Math.max(trimStart,Math.min(buffer.duration,Number(item.trimEnd??buffer.duration)));
                 const clipDuration=Math.min(trimEnd-trimStart,total-offset);
                 if(clipDuration<=0)return;
-                const fx=createTrackEffects(offline,gain,pan,item);const envelope=fx.envelope;pan.connect(offline.destination);
+                const fx=createTrackEffects(offline,gain,pan,item);const envelope=fx.envelope;pan.connect(offlineMaster?offlineMaster.input:offline.destination);
                 const automation=(item.automation||[]).filter(point=>Number(point.time)>=0&&Number(point.time)<=clipDuration).sort((a,b)=>a.time-b.time);
                 if(automation.length){
                     gain.gain.setValueAtTime(Math.max(0,Math.min(1.5,Number(item.gain??1)*automationValue(automation,0,'gain',1))),offset);
@@ -1093,6 +1121,7 @@ async function loadCapabilities(){
 /* RESTORE SAVED PROJECT */
 
 loadLocal();
+syncMasterControls();
 loadCapabilities();
 
 /* INVITE-ONLY ACCOUNT AND CLOUD PROJECT SYNC */
