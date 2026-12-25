@@ -72,16 +72,18 @@ const { chromium } = require('playwright');
     assert(/captured successfully/i.test(takeState.status), `Recorder did not report success: ${takeState.status}`);
 
     const audio = page.locator('#takes audio').first();
-    await audio.evaluate(element => Promise.race([
-      new Promise((resolve, reject) => {
-        if (element.readyState >= 1 && Number.isFinite(element.duration)) return resolve();
-        element.addEventListener('loadedmetadata', resolve, { once: true });
-        element.addEventListener('error', () => reject(new Error('Recorded take could not be decoded for playback')), { once: true });
-      }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Timed out loading recorded take playback metadata')), 7000))
-    ]));
-    const duration = await audio.evaluate(element => element.duration);
-    assert(duration >= 1.5 && duration <= 5, `Unexpected recorded take duration: ${duration}`);
+    await audio.evaluate(async element => {
+      element.preload = 'auto';
+      element.load();
+      await element.play();
+    });
+    await page.waitForFunction(() => {
+      const player = document.querySelector('#takes audio');
+      return player && Number.isFinite(player.currentTime) && player.currentTime > 0.2;
+    }, null, { timeout: 7000 });
+    const playbackSeconds = await audio.evaluate(element => element.currentTime);
+    await audio.evaluate(element => element.pause());
+    assert(playbackSeconds > 0.2, `Recorded take did not advance during playback: ${playbackSeconds}`);
 
     const downloadPromise = page.waitForEvent('download');
     await page.locator('#takes button', { hasText: 'Download' }).first().click();
@@ -89,19 +91,21 @@ const { chromium } = require('playwright');
     await download.saveAs(output);
     assert(fs.statSync(output).size > 5000, 'Downloaded human vocal take is unexpectedly small');
     const probe = JSON.parse(execFileSync('ffprobe', [
-      '-v', 'error', '-show_entries', 'stream=codec_type,codec_name,sample_rate,channels',
+      '-v', 'error', '-show_entries', 'stream=codec_type,codec_name,sample_rate,channels:format=duration',
       '-of', 'json', output
     ], { encoding: 'utf8' }));
     const stream = (probe.streams || []).find(item => item.codec_type === 'audio');
     assert(stream, 'Downloaded take does not contain an audio stream');
     assert(['opus', 'aac'].includes(stream.codec_name), `Unexpected microphone recording codec: ${stream.codec_name}`);
+    const duration = Number(probe.format?.duration || 0);
+    assert(duration >= 1.5 && duration <= 5, `Unexpected downloaded take duration: ${duration}`);
     assert.deepEqual(pageErrors, [], `Browser runtime errors: ${pageErrors.join('; ')}`);
 
     console.log(JSON.stringify({
       result: 'PASS',
       microphone: 'Chromium fake audio input (real getUserMedia + MediaRecorder APIs)',
       pauseResume: 'PASS',
-      playbackDurationSeconds: duration,
+      playbackAdvanceSeconds: playbackSeconds, decodedFileDurationSeconds: duration,
       fileBytes: fs.statSync(output).size,
       codec: stream.codec_name,
       browserRuntimeErrors: pageErrors.length
