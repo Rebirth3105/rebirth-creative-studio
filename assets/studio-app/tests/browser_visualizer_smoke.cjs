@@ -169,7 +169,7 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     await page.locator('.transcript-word-seek').first().click();
     const seekValue = await page.locator('#timelineScrubber').inputValue();
     assert(Math.abs(Number(seekValue) - 0.35) < 0.05, `Transcript word did not seek the timeline: ${seekValue}`);
-    await page.locator('#masterGain').fill('3');
+    await page.locator('#masterGain').evaluate(el => { el.value = '3'; el.dispatchEvent(new Event('input', { bubbles: true })); });
     await page.locator('#masterLimiterCeiling').selectOption('-2');
     await page.locator('#masterLimiter').check();
     await page.locator('#playAll').click();
