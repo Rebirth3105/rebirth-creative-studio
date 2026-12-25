@@ -56,7 +56,7 @@ The feature branch requires PostgreSQL, Redis, a private S3-compatible bucket, a
 - Set `DATABASE_URL`, then review and apply the Alembic migration against staging before production.
 - Set `AUTH_SECRET_KEY`, `APP_BASE_URL`, `REGISTRATION_INVITE_CODE`, and exact `ALLOWED_ORIGINS` values if cross-origin access is required. Never use wildcard origins with credentialed requests.
 - Set `REDIS_URL` and deploy a separate Render Background Worker:
-  `rq worker --with-scheduler --url "$REDIS_URL" rebirth-provider-jobs rebirth-transcription-jobs` (the scheduler is required for delayed provider-status polls; the same worker listens for provider generation, transcription/alignment, and FFmpeg render jobs).
+  `python worker_main.py` from `assets/studio-app/` (the entrypoint connects to `REDIS_URL`, runs stale FFmpeg render recovery before consuming work, and starts the provider + transcription queues with the RQ scheduler enabled).
 - Configure private S3 endpoint, region, bucket, and least-privilege credentials.
 - Configure provider-specific API keys, model IDs, and current pricing inputs.
 - Set `AI_USER_DAILY_BUDGET_USD`; optional global budget and active-job limit are also available.
