@@ -23,6 +23,14 @@ class StorageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_upload("source_audio", "audio/mpeg", 600 * 1024 * 1024)
 
+    def test_private_source_video_and_render_assets_accept_supported_mp4_types(self):
+        self.assertEqual(validate_upload("source_video", "video/mp4", 1024), "mp4")
+        self.assertEqual(validate_upload("source_video", "video/quicktime", 1024), "mov")
+        self.assertEqual(validate_upload("source_video", "video/webm", 1024), "webm")
+        self.assertEqual(validate_upload("render", "video/mp4", 1024), "mp4")
+        with self.assertRaises(ValueError):
+            validate_upload("source_video", "image/jpeg", 1024)
+
     def test_source_image_upload_requires_jpeg_or_png_within_provider_limit(self):
         self.assertEqual(validate_upload("source_image", "image/jpeg", 1024), "jpg")
         self.assertEqual(validate_upload("source_image", "image/png", 1024), "png")
