@@ -72,11 +72,14 @@ const { chromium } = require('playwright');
     assert(/captured successfully/i.test(takeState.status), `Recorder did not report success: ${takeState.status}`);
 
     const audio = page.locator('#takes audio').first();
-    await audio.evaluate(element => new Promise((resolve, reject) => {
-      if (element.readyState >= 1 && Number.isFinite(element.duration)) return resolve();
-      element.addEventListener('loadedmetadata', resolve, { once: true });
-      element.addEventListener('error', () => reject(new Error('Recorded take could not be decoded for playback')), { once: true });
-    }));
+    await audio.evaluate(element => Promise.race([
+      new Promise((resolve, reject) => {
+        if (element.readyState >= 1 && Number.isFinite(element.duration)) return resolve();
+        element.addEventListener('loadedmetadata', resolve, { once: true });
+        element.addEventListener('error', () => reject(new Error('Recorded take could not be decoded for playback')), { once: true });
+      }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Timed out loading recorded take playback metadata')), 7000))
+    ]));
     const duration = await audio.evaluate(element => element.duration);
     assert(duration >= 1.5 && duration <= 5, `Unexpected recorded take duration: ${duration}`);
 
