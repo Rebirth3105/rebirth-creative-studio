@@ -54,7 +54,13 @@ $('newProject').onclick=()=>{
     $('openGeneratedAudioEditor').hidden=true;
     audioItems=[];
     videoItems=[];
+    takes.forEach(t=>{if(t.url)URL.revokeObjectURL(t.url);});
+    if(recordedUrl)URL.revokeObjectURL(recordedUrl);
+    recordedUrl=null;
+    recordedBlob=null;
+    if(takePlayback){takePlayback.pause();takePlayback=null;}
     takes=[];
+    renderTakes();
     renderTracks();
     renderVideoTracks();
     $('lyricsText').value='';
@@ -185,7 +191,7 @@ $('recordBtn').onclick=async()=>{
         recorder=new MediaRecorder(recordingStream,mime?{mimeType:mime}:undefined);
         recordChunks=[];
         recordedBlob=null;
-        if(recordedUrl){URL.revokeObjectURL(recordedUrl);recordedUrl=null;}
+        if(takePlayback){takePlayback.pause();takePlayback.currentTime=0;takePlayback=null;}
         $('playTake').disabled=true;
         $('downloadTake').disabled=true;
 
