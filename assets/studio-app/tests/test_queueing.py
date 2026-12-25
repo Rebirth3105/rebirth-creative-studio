@@ -1,7 +1,11 @@
 import unittest
 import uuid
 
-from unittest.mock import patch\n\nfrom queueing import (\n    enqueue_provider_poll, make_queue_job_id, make_transcription_queue_job_id, require_redis_url,\n)
+from unittest.mock import patch
+
+from queueing import (
+    enqueue_provider_poll, make_queue_job_id, make_transcription_queue_job_id, require_redis_url,
+)
 
 
 class QueueingTests(unittest.TestCase):
@@ -22,7 +26,7 @@ class QueueingTests(unittest.TestCase):
 
     def test_provider_poll_uses_delayed_scheduler_and_attempt_scoped_id(self):
         job_id = str(uuid.uuid4())
-        queue = __import__("unittest.mock").mock.Mock()
+        from unittest.mock import Mock\n        queue = Mock()
         with patch("queueing.get_queue", return_value=queue):
             result = enqueue_provider_poll(job_id, attempt=3, delay_seconds=15)
         self.assertEqual(result, f"rebirth-provider-poll-{job_id}-3")
