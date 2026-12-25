@@ -522,11 +522,13 @@ def process_render_job(job_id: str) -> str:
             return "FAILED"
         sources = [{
             "id": str(by_id[item].id),
+            "kind": by_id[item].kind,
             "storage_key": by_id[item].storage_key,
             "mime_type": by_id[item].mime_type,
             "size_bytes": int(by_id[item].size_bytes),
         } for item in source_ids]
-        if any(item["mime_type"] not in {"video/mp4", "video/quicktime", "video/webm"}
+        if any(item["kind"] not in {"source_video", "generated_video", "render"}
+               or item["mime_type"] not in {"video/mp4", "video/quicktime", "video/webm"}
                or item["size_bytes"] <= 0 or item["size_bytes"] > 250 * 1024 * 1024
                for item in sources) or sum(item["size_bytes"] for item in sources) > 500 * 1024 * 1024:
             row.state = "FAILED"
