@@ -82,6 +82,28 @@ function makeWav(seconds = 4, sampleRate = 44100) {
       `Per-track gain/pan/mute controls did not persist: ${JSON.stringify(mixerState)}`);
     assert(mixerState[0].solo, 'Solo control did not enable exclusive track monitoring');
 
+    // Configure the per-track effects rack and verify it is connected to the
+    // live Web Audio graph before exercising the offline render path.
+    await firstTrack.getByRole('slider', { name: 'Bass for visualizer-test-tone.wav' }).evaluate(input => { input.value = '3'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await firstTrack.getByRole('slider', { name: 'Mid for visualizer-test-tone.wav' }).evaluate(input => { input.value = '-2'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await firstTrack.getByRole('slider', { name: 'Treble for visualizer-test-tone.wav' }).evaluate(input => { input.value = '1.5'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await firstTrack.getByRole('slider', { name: 'Reverb for visualizer-test-tone.wav' }).evaluate(input => { input.value = '0.15'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await firstTrack.getByRole('slider', { name: 'Delay for visualizer-test-tone.wav' }).evaluate(input => { input.value = '0.1'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await firstTrack.getByRole('checkbox', { name: 'Compressor for visualizer-test-tone.wav' }).check();
+    const effectState = await page.evaluate(() => {
+      const item = audioItems[0];
+      return {
+        bass: item.effects?.low.gain.value, mid: item.effects?.mid.gain.value,
+        treble: item.effects?.high.gain.value, compressor: item.effects?.compressor.ratio.value,
+        reverb: item.effects?.reverbWet.gain.value, delay: item.effects?.delayWet.gain.value,
+        connected: !!item.effects?.envelope && !!item.panNode
+      };
+    });
+    assert(effectState.bass === 3 && effectState.mid === -2 && effectState.treble === 1.5,
+      `Three-band EQ controls were not applied: ${JSON.stringify(effectState)}`);
+    assert(effectState.compressor === 3 && effectState.reverb === 0.15 && effectState.delay === 0.1 && effectState.connected,
+      `Compressor/reverb/delay effects rack was not connected: ${JSON.stringify(effectState)}`);
+
     // Export a real offline mixdown and inspect the PCM WAV artifact.
     const mixDownloadPromise = page.waitForEvent('download');
     await page.locator('#exportWav').click();
