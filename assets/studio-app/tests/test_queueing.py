@@ -4,7 +4,7 @@ import uuid
 from unittest.mock import patch
 
 from queueing import (
-    enqueue_provider_poll, make_queue_job_id, make_transcription_queue_job_id, require_redis_url,
+    enqueue_provider_poll, enqueue_render_job, make_queue_job_id, make_transcription_queue_job_id, require_redis_url,
 )
 
 
@@ -37,6 +37,20 @@ class QueueingTests(unittest.TestCase):
         self.assertEqual(args[2:], (job_id, 3))
         self.assertEqual(kwargs["job_id"], result)
         self.assertEqual(kwargs["job_timeout"], 300)
+
+    def test_render_job_uses_durable_provider_queue_with_stable_id(self):
+        job_id = str(uuid.uuid4())
+        from unittest.mock import Mock
+        queue = Mock()
+        with patch("queueing.get_queue", return_value=queue):
+            result = enqueue_render_job(job_id)
+        self.assertEqual(result, f"rebirth-render-{job_id}")
+        queue.enqueue.assert_called_once()
+        args, kwargs = queue.enqueue.call_args
+        self.assertEqual(args[0], "worker.process_render_job")
+        self.assertEqual(args[1], job_id)
+        self.assertEqual(kwargs["job_id"], result)
+        self.assertEqual(kwargs["job_timeout"], 7200)
 
     def test_provider_poll_rejects_invalid_attempt_and_delay(self):
         job_id = str(uuid.uuid4())
