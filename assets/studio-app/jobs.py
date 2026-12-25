@@ -409,6 +409,19 @@ def create_render_job(body: RenderCreateRequest, request: Request,
             raise HTTPException(409, "Idempotency key was already used for a different request.")
         return _safe_result(existing)
 
+    try:
+        max_active = int(os.getenv("MAX_ACTIVE_PROVIDER_JOBS_PER_USER", "3"))
+    except ValueError:
+        raise HTTPException(503, "MAX_ACTIVE_PROVIDER_JOBS_PER_USER must be a positive integer.")
+    if max_active < 1:
+        raise HTTPException(503, "MAX_ACTIVE_PROVIDER_JOBS_PER_USER must be a positive integer.")
+    active_jobs = db.query(func.count(ProviderJobRecord.id)).filter(
+        ProviderJobRecord.owner_id == user.id,
+        ProviderJobRecord.state.in_(["QUEUED", "VALIDATING", "RUNNING", "POST_PROCESSING"]),
+    ).scalar() or 0
+    if active_jobs >= max_active:
+        raise HTTPException(429, "The maximum number of active provider and render jobs has been reached.")
+
     reservation = min(500 * 1024 * 1024, max(2 * 1024 * 1024, total_input * 2))
     _check_storage_quota(user.id, reservation, db)
     job = ProviderJobRecord(
