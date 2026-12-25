@@ -97,8 +97,15 @@ const { chromium } = require('playwright');
     const stream = (probe.streams || []).find(item => item.codec_type === 'audio');
     assert(stream, 'Downloaded take does not contain an audio stream');
     assert(['opus', 'aac'].includes(stream.codec_name), `Unexpected microphone recording codec: ${stream.codec_name}`);
-    const duration = Number(probe.format?.duration || 0);
-    assert(duration >= 1.5 && duration <= 5, `Unexpected downloaded take duration: ${duration}`);
+    // MediaRecorder WebM may omit the container Duration element. Decode
+    // the saved audio and measure PCM samples instead of trusting format.duration.
+    const pcm = execFileSync('ffmpeg', [
+      '-v', 'error', '-i', output, '-map', '0:a:0',
+      '-f', 's16le', '-ac', '1', '-ar', '16000', 'pipe:1'
+    ]);
+    const duration = pcm.length / 2 / 16000;
+    assert(pcm.length > 16000, 'Downloaded take did not decode to enough PCM audio');
+    assert(duration >= 1.5 && duration <= 5, `Unexpected decoded take duration: ${duration}`);
     assert.deepEqual(pageErrors, [], `Browser runtime errors: ${pageErrors.join('; ')}`);
 
     console.log(JSON.stringify({
