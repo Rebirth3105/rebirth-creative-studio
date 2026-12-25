@@ -59,3 +59,5 @@
 @media(max-width:900px){.track-effects-controls{grid-column:1/-1}.track-effects-controls label{flex:1 1 125px}.track-effects-controls input[type=range]{width:100%;min-width:0}}
 
 .track-automation-controls{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:.65rem;border:1px solid var(--line,#34344a);border-radius:10px;background:rgba(124,58,237,.06)}.track-automation-controls input{width:5.5rem;max-width:28vw}.track-automation-controls small{flex-basis:100%;line-height:1.5}.track-automation-controls b{flex-basis:100%}.track-automation-controls select{max-width:100%}
+
+.mix-mastering{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;padding:.8rem;border:1px solid var(--line,#34344a);border-radius:12px;margin:.75rem 0;background:rgba(124,58,237,.06)}.mix-mastering label{display:flex;align-items:center;gap:.35rem}.mix-mastering input[type=range]{min-width:130px;max-width:240px}.mix-mastering small{flex-basis:100%;line-height:1.45}.mix-mastering output{font-variant-numeric:tabular-nums;font-weight:700}
