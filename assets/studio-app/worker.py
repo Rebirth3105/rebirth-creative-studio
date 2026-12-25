@@ -592,8 +592,10 @@ def process_render_job(job_id: str) -> str:
                     "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
                     "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
-                    "-shortest", "-movflags", "+faststart", str(normalized_path),
                 ])
+                if has_audio:
+                    common.extend(["-af", "apad"])
+                common.extend(["-shortest", "-movflags", "+faststart", str(normalized_path)])
                 _run_render_command(common, parsed_id, factory, root / f"normalize-{index:02d}.log")
                 normalized.append(normalized_path)
                 _update_job(factory, parsed_id, state="RUNNING",
