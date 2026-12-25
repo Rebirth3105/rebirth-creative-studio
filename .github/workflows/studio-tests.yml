@@ -32,6 +32,7 @@ jobs:
       - name: Check browser JavaScript syntax
         run: node --check assets/studio-app/static/app.js
 
+  # Browser acceptance covers both real microphone capture and local visualizer rendering.
   browser-visualizer:
     runs-on: ubuntu-latest
     steps:
