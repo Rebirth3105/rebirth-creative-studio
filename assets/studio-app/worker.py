@@ -542,9 +542,10 @@ def process_render_job(job_id: str) -> str:
         row.error_message = None
         session.commit()
 
-    storage = S3MediaStorage()
+    storage = None
     temporary_key = None
     try:
+        storage = S3MediaStorage()
         storage.assert_ready()
         with tempfile.TemporaryDirectory(prefix="rebirth-render-") as temp_dir:
             root = Path(temp_dir)
@@ -602,6 +603,7 @@ def process_render_job(job_id: str) -> str:
                             progress=Decimal(str(5 + (index + 1) * 65 / len(sources))))
             if _is_cancelled(factory, parsed_id):
                 return "CANCELLED"
+            _update_job(factory, parsed_id, state="RUNNING", progress=Decimal("75"))
             listing = root / "concat.txt"
             listing.write_text(
                 "".join("file '" + item.as_posix().replace("'", "'\\''") + "'\n" for item in normalized),
@@ -630,6 +632,7 @@ def process_render_job(job_id: str) -> str:
             size_bytes = output_path.stat().st_size
             if not video_streams or duration <= 0 or size_bytes <= 0 or size_bytes > 500 * 1024 * 1024:
                 raise RuntimeError("The MP4 output failed media validation or exceeded 500 MiB.")
+            _update_job(factory, parsed_id, state="RUNNING", progress=Decimal("95"))
             digest = hashlib.sha256()
             with output_path.open("rb") as rendered:
                 for chunk in iter(lambda: rendered.read(1024 * 1024), b""):
@@ -680,7 +683,7 @@ def process_render_job(job_id: str) -> str:
                 session.commit()
         return "COMPLETED"
     except Exception as exc:
-        if temporary_key:
+        if temporary_key and storage is not None:
             try:
                 storage.delete(temporary_key)
             except Exception:
