@@ -227,6 +227,14 @@ class ProviderJobApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(duplicate.json()["id"], created.json()["id"])
         self.enqueue_render.assert_called_once()
 
+        os.environ["MAX_ACTIVE_PROVIDER_JOBS_PER_USER"] = "1"
+        second_body = {**body, "idempotency_key": "render-request-002"}
+        over_limit = await self.client.post(
+            "/api/jobs/renders", headers={"X-CSRF-Token": self.csrf}, json=second_body
+        )
+        self.assertEqual(over_limit.status_code, 429, over_limit.text)
+        self.enqueue_render.assert_called_once()
+
         status = await self.client.get("/api/jobs/" + created.json()["id"])
         self.assertEqual(status.status_code, 200)
         self.assertEqual(status.json()["capability"], "video_render")
