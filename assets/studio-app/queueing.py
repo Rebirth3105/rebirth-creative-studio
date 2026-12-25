@@ -55,6 +55,25 @@ def enqueue_provider_job(job_id: str, redis_url: str | None = None) -> str:
     return rq_id
 
 
+def enqueue_render_job(job_id: str, redis_url: str | None = None) -> str:
+    """Queue a durable local FFmpeg render after its database row is committed."""
+    queue = get_queue(redis_url)
+    try:
+        normalized = str(uuid.UUID(str(job_id)))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError("Render job ID must be a UUID.") from exc
+    rq_id = f"rebirth-render-{normalized}"
+    queue.enqueue(
+        "worker.process_render_job",
+        normalized,
+        job_id=rq_id,
+        job_timeout=2 * 60 * 60,
+        result_ttl=24 * 60 * 60,
+        failure_ttl=7 * 24 * 60 * 60,
+    )
+    return rq_id
+
+
 def enqueue_provider_poll(
     job_id: str,
     attempt: int,
