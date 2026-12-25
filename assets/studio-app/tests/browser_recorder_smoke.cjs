@@ -56,7 +56,7 @@ const { chromium } = require('playwright');
     await page.waitForFunction(() => typeof recorder !== 'undefined' && recorder?.state === 'paused', null, { timeout: 5000 });
     await page.waitForTimeout(300);
     await page.locator('#pauseRecordBtn').click();
-    await page.waitForFunction(() => window.recorder?.state === 'recording', null, { timeout: 5000 });
+    await page.waitForFunction(() => typeof recorder !== 'undefined' && recorder?.state === 'recording', null, { timeout: 5000 });
     await page.waitForTimeout(900);
     await page.locator('#stopBtn').click();
     await page.locator('#takes audio').waitFor({ state: 'attached', timeout: 10000 });
