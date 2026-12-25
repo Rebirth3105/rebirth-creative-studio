@@ -101,7 +101,7 @@ function makeWav(seconds = 4, sampleRate = 44100) {
     });
     assert(effectState.bass === 3 && effectState.mid === -2 && effectState.treble === 1.5,
       `Three-band EQ controls were not applied: ${JSON.stringify(effectState)}`);
-    assert(effectState.compressor === 3 && effectState.reverb === 0.15 && effectState.delay === 0.1 && effectState.connected,
+    assert(effectState.compressor === 3 && Math.abs(effectState.reverb - 0.15) < 0.001 && Math.abs(effectState.delay - 0.1) < 0.001 && effectState.connected,
       `Compressor/reverb/delay effects rack was not connected: ${JSON.stringify(effectState)}`);
 
     // Export a real offline mixdown and inspect the PCM WAV artifact.
