@@ -121,7 +121,7 @@ SQLAlchemy models and the initial Alembic migration define users, revocable sess
 | Video import/preview | PARTIAL | Browser-local clips and simple ordering |
 | FFmpeg MP4 concatenation | PARTIAL | Synchronous request; no durable render worker |
 | Text-to-video | PARTIAL | Runway adapter, cost-confirmed job API and Video Editor control; no provider credentials, S3, Redis or real output test |
-| Image-to-video | PARTIAL | Runway Gen-4 Turbo adapter, source-image consent, private source proxy, job UI and storage path are implemented; live provider acceptance is pending. |flow |
+| Image-to-video | PARTIAL | Runway Gen-4 Turbo adapter, source-image consent, private source proxy, job UI and storage path are implemented; live provider acceptance is pending. |
 | Audio-to-video/lip sync | NOT IMPLEMENTED | No provider workflow, consent capture, or synchronization validation |
 | Project manifest persistence | PARTIAL | Authenticated versioned PostgreSQL API and UI; no live database |
 | Generated media persistence | PARTIAL | S3 service, worker persistence and owner-signed download API; no live bucket |
@@ -138,7 +138,7 @@ SQLAlchemy models and the initial Alembic migration define users, revocable sess
 The existing Dockerfile supplies one web process and FFmpeg. The repository has no Render infrastructure manifest. A production deployment requires separate PostgreSQL, private S3-compatible storage, Redis, and a Render Background Worker running:
 
 ```bash
-rq worker --url "$REDIS_URL" rebirth-provider-jobs
+rq worker --with-scheduler --url "$REDIS_URL" rebirth-provider-jobs
 ```
 
 The Render web service must receive server-side environment variables from `assets/studio-app/.env.example`. Configure `ALLOWED_ORIGINS` as exact HTTPS origins only (never `*` with credentialed requests). Configure the S3 bucket CORS policy separately to allow the deployed app origin for POST uploads and GET/HEAD downloads. GPU inference is not expected to run inside the current web container; external providers or a separate GPU worker are required. Render deployment, database migration, bucket creation, and paid provider configuration have not been performed.
