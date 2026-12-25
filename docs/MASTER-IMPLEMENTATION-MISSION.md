@@ -28,7 +28,7 @@ This document is the single acceptance contract for the platform audit and imple
 | Speech-to-text | ElevenLabs Scribe v3 workflow implemented with authenticated upload, consent, private storage, durable RQ job, editable transcript, diarization and word-level timings. | Contract/worker tests; live provider artifact and staging infrastructure verification remain pending. |
 | Forced alignment | ElevenLabs `/v1/forced-alignment` worker workflow implemented; transcript edits invalidate prior timing and require re-alignment. | Contract/worker tests; live provider artifact and staging infrastructure verification remain pending. |
 | Text-to-video | Runway text-to-video adapter and job orchestration on feature branch. | Real MP4 generation, provider task lifecycle, cancellation semantics, private asset persistence, decode/ffprobe validation, aspect ratio/duration checks and cost disclosure. |
-| Image-to-video | No registered image-to-video adapter/workflow. | Accept an owned image asset, validate format/size, disclose external transfer, submit a compatible provider job, persist output, and verify playable video. |
+| Image-to-video | Runway Gen-4 Turbo vertical slice implemented on the feature branch. | Owned JPEG/PNG source, image-specific provider consent, short-lived private HTTPS source proxy with GET/HEAD and revocation checks, server-side estimate, asynchronous job UI, private output persistence. Live provider artifact acceptance remains pending. |
 | Audio-to-video | Local non-AI Web Audio/canvas visualizer; provider consent foundation but no compatible audio-to-video adapter. | Repair and verify audio-bearing visualizer; then implement a separately labelled AI audio-to-video provider only if an actual supported API exists. Verify sync and audio presence. |
 | Video studio | Browser timeline/preview and synchronous FFmpeg render endpoint; visualizer creates WebM. | Timeline editing, clip trim/order, transitions, audio mixing, captions/subtitles, aspect ratios, asynchronous durable render jobs, MP4/H.264 + AAC output, retries and decode verification. |
 | Projects | Local browser project metadata plus feature-branch authenticated PostgreSQL manifests, revisions and private asset foundations. | Durable project recovery, media asset relinking, version restore, deletion/export, owner isolation, restart recovery and backup/restore drills. |
@@ -68,6 +68,14 @@ Both recordings passed non-silence (RMS > 100), clipping guard (peak < 32,760), 
 ## Speech-to-text and forced alignment — IMPLEMENTED; LIVE PROVIDER ACCEPTANCE PENDING
 
 The feature branch now contains a dedicated authenticated transcription subsystem, Scribe v3 word-level timestamp processing, a separate forced-alignment API workflow, durable PostgreSQL/RQ jobs, consent and cost gates, transcript editing, timeline seeking, and VTT/SRT export. This is implementation and contract/worker-test coverage, not proof of a successful live provider artifact. Do not describe it as production-verified until the real-provider and infrastructure acceptance steps below pass.
+## Durable asynchronous provider polling — IMPLEMENTED; CI-VERIFIED
+
+Provider generation now submits the external task once, persists its provider task ID and poll origin, and schedules delayed, attempt-scoped RQ status jobs. Each poll checks provider state once and schedules the next bounded-backoff check; it does not keep a worker occupied in a long sleep/poll loop. The RQ worker must run with `--with-scheduler`. A regression test verifies submission returns without sleeping and that the durable poll is scheduled.
+
+Latest completed Python suite for the durable-polling change passed compilation, unit tests, offline PostgreSQL migration validation, and browser JavaScript syntax checks. CodeQL and Chromium visualizer checks are tracked separately until their latest runs complete.
+
+**Boundary:** This work improves asynchronous provider-job lifecycle management. The existing FFmpeg `POST /api/render-video` endpoint is still synchronous; a separate durable FFmpeg render-job API, progress/cancel/retry lifecycle, and decoded artifact acceptance remain outstanding. Scheduler outage reconciliation and dead-letter operations also remain outstanding.
+
 ## Implementation sequence
 
 ### Phase 0 — Stabilize and prove the baseline
