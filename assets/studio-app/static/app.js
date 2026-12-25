@@ -995,29 +995,181 @@ function renderVideoTracks(){
     setStatus('videoStatus',`${videoItems.length} clip(s) in sequence. Use ↑/↓ to reorder before rendering.`);
 }
 
-$('renderVideo').onclick=async()=>{
-    if(!videoItems.length){
-        return setStatus('videoStatus','Import at least one clip.');
+let activeDurableRenderJobId=null;
+
+async function uploadVideoClipsToCloud(){
+    const status=$('renderUploadStatus'),button=$('uploadVideoClipsCloud');
+    if(!$('renderSourceRights').checked){
+        status.textContent='Confirm that you have rights to store and process these video clips.';
+        return;
     }
-
-    setStatus('videoStatus','Uploading clips to FFmpeg backend…');
-
+    const pending=videoItems.filter(item=>item.file&&!item.cloudAssetId);
+    if(!pending.length){
+        status.textContent='All selected clips already have verified cloud asset IDs.';
+        return;
+    }
+    button.disabled=true;
     try{
-        const fd=new FormData();
-        videoItems.forEach(x=>fd.append('files',x.file,x.name));
+        const saved=await saveCloudProject();
+        if(!saved||!project.cloudId)throw Error('Sign in and save this project to the cloud before uploading clips.');
+        const uploaded=[];
+        for(let index=0;index<pending.length;index++){
+            const item=pending[index],file=item.file;
+            if(file.size<=0||file.size>250*1024*1024)throw Error(file.name+' exceeds the 250 MiB per-clip limit.');
+            const mime=file.type||({mp4:'video/mp4',mov:'video/quicktime',m4v:'video/mp4',webm:'video/webm',mkv:'video/webm'}[String(file.name).toLowerCase().split('.').pop()]||'');
+            if(!['video/mp4','video/quicktime','video/webm'].includes(mime))throw Error('Unsupported video format for '+file.name+'. Use MP4, MOV or WebM.');
+            status.textContent='Uploading private clip '+(index+1)+' of '+pending.length+': '+file.name;
+            const intent=await studioApi('/api/assets/upload-intents',{
+                method:'POST',
+                body:JSON.stringify({
+                    project_id:project.cloudId,kind:'source_video',content_type:mime,
+                    size_bytes:file.size,rights_confirmed:true
+                })
+            });
+            const form=new FormData();
+            Object.entries(intent.upload.fields||{}).forEach(([key,value])=>form.append(key,value));
+            form.append('file',file,file.name);
+            const response=await fetch(intent.upload.url,{method:'POST',body:form,credentials:'omit'});
+            if(!response.ok)throw Error('Private source upload failed with HTTP '+response.status+'.');
+            const verified=await studioApi('/api/assets/'+encodeURIComponent(intent.asset_id)+'/complete',{method:'POST'});
+            item.cloudAssetId=verified.id;
+            uploaded.push({id:verified.id,kind:verified.kind,fileName:file.name,mimeType:verified.mime_type,sizeBytes:verified.size_bytes});
+        }
+        project.sourceAssets=project.sourceAssets||[];
+        project.sourceAssets.push(...uploaded);
+        persist();
+        const cloudSaved=await saveCloudProject();
+        status.textContent=cloudSaved
+            ?uploaded.length+' source clip(s) uploaded, verified and linked to this private project.'
+            :'Source clips are uploaded and verified, but the project manifest update failed.';
+        $('renderSourceRights').checked=false;
+    }catch(error){
+        status.textContent='Source upload failed: '+error.message;
+    }finally{button.disabled=false;}
+}
+$('uploadVideoClipsCloud').onclick=uploadVideoClipsToCloud;
 
-        const res=await fetch('/api/render-video',{method:'POST',body:fd});
-        if(!res.ok)throw Error(await res.text());
+async function showDurableRenderResult(job){
+    if(!job.result_asset_id)throw Error('Render completed without a persisted MP4 asset.');
+    const download=await studioApi('/api/assets/'+encodeURIComponent(job.result_asset_id)+'/download');
+    $('durableRenderDownload').href=download.url;
+    $('durableRenderDownload').hidden=false;
+    $('videoPreview').src=download.url;
+    $('videoPreview').load();
+    project.generatedAssets=project.generatedAssets||[];
+    if(!project.generatedAssets.some(item=>item.id===job.result_asset_id)){
+        project.generatedAssets.push({
+            id:job.result_asset_id,kind:'render',fileName:'rebirth-video-export.mp4',
+            mimeType:'video/mp4',provider:'ffmpeg',capability:'video_render'
+        });
+        persist();
+        await saveCloudProject();
+    }
+    $('durableRenderStatus').textContent='MP4 rendered, validated and stored in your private project. Preview and download are ready.';
+}
 
-        const blob=await res.blob();
-        downloadBlob(blob,'rebirth-video-export.mp4');
+async function monitorDurableRender(jobId){
+    activeDurableRenderJobId=jobId;
+    $('cancelDurableRender').disabled=false;
+    try{
+        for(let attempt=0;attempt<1440;attempt++){
+            const current=await studioApi('/api/jobs/'+encodeURIComponent(jobId));
+            $('durableRenderStatus').textContent='Render '+current.state.toLowerCase()+
+                (current.progress!==null&&current.progress!==undefined?' · '+Math.round(current.progress)+'%':'')+
+                ' · Job '+current.id;
+            if(current.state==='COMPLETED'){
+                await showDurableRenderResult(current);
+                await refreshDurableRenderHistory(false);
+                return;
+            }
+            if(current.state==='FAILED'||current.state==='CANCELLED'){
+                throw Error(current.error_message||('Render ended with state '+current.state+'.'));
+            }
+            await new Promise(resolve=>setTimeout(resolve,5000));
+        }
+        $('durableRenderStatus').textContent='Render is still running. Its job is saved in cloud history; use Refresh render history to reconnect.';
+    }catch(error){
+        $('durableRenderStatus').textContent='Render status: '+error.message;
+    }finally{
+        activeDurableRenderJobId=null;
+        $('cancelDurableRender').disabled=true;
+    }
+}
 
-        setStatus('videoStatus','MP4 rendered by FFmpeg and downloaded.');
+async function startDurableRender(){
+    const button=$('startDurableRender');
+    if(!videoItems.length){
+        $('durableRenderStatus').textContent='Import at least one video clip first.';
+        return;
+    }
+    const missing=videoItems.filter(item=>!item.cloudAssetId);
+    if(missing.length){
+        $('durableRenderStatus').textContent='Upload and verify all selected clips in private project storage before rendering.';
+        return;
+    }
+    const saved=await saveCloudProject();
+    if(!saved||!project.cloudId){
+        $('durableRenderStatus').textContent='Sign in and save this project before queuing a durable render.';
+        return;
+    }
+    button.disabled=true;
+    $('durableRenderDownload').hidden=true;
+    try{
+        const key=(window.crypto&&window.crypto.randomUUID)?window.crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(16).slice(2);
+        const job=await studioApi('/api/jobs/renders',{
+            method:'POST',
+            body:JSON.stringify({
+                project_id:project.cloudId,
+                asset_ids:videoItems.map(item=>item.cloudAssetId),
+                idempotency_key:key
+            })
+        });
+        $('durableRenderStatus').textContent='Render queued. The background FFmpeg worker will process your clips.';
+        await monitorDurableRender(job.id);
+    }catch(error){
+        $('durableRenderStatus').textContent='Could not queue render: '+error.message;
+    }finally{button.disabled=false;}
+}
+$('startDurableRender').onclick=startDurableRender;
+$('renderVideo').onclick=startDurableRender;
 
-    }catch(e){
-        setStatus('videoStatus','Render unavailable: '+e.message+'. Ensure FastAPI and FFmpeg are running.');
+$('cancelDurableRender').onclick=async()=>{
+    if(!activeDurableRenderJobId)return;
+    $('cancelDurableRender').disabled=true;
+    try{
+        const result=await studioApi('/api/jobs/'+encodeURIComponent(activeDurableRenderJobId)+'/cancel',{method:'POST'});
+        $('durableRenderStatus').textContent='Cancellation requested. Current state: '+result.state+'.';
+    }catch(error){
+        $('durableRenderStatus').textContent='Could not confirm cancellation: '+error.message;
+        $('cancelDurableRender').disabled=false;
     }
 };
+
+async function refreshDurableRenderHistory(showMessage=true){
+    try{
+        const data=await studioApi('/api/jobs');
+        const rows=(data.jobs||[]).filter(item=>item.provider==='ffmpeg'&&item.capability==='video_render');
+        const latest=rows[0];
+        if(!latest){
+            if(showMessage)$('durableRenderStatus').textContent='No background render jobs exist for this account yet.';
+            return;
+        }
+        if(latest.state==='COMPLETED'){
+            await showDurableRenderResult(latest);
+            $('durableRenderStatus').textContent='Latest saved render: completed · '+latest.id;
+        }else if(['QUEUED','VALIDATING','RUNNING','POST_PROCESSING'].includes(latest.state)){
+            $('durableRenderStatus').textContent='Reconnected to saved render '+latest.id+' · '+latest.state.toLowerCase()+'.';
+            if(showMessage)monitorDurableRender(latest.id);
+        }else{
+            $('durableRenderStatus').textContent='Latest saved render: '+latest.state.toLowerCase()+
+                (latest.error_message?' · '+latest.error_message:'')+' · '+latest.id;
+        }
+    }catch(error){
+        if(showMessage)$('durableRenderStatus').textContent='Render history unavailable: '+error.message;
+    }
+}
+$('restoreDurableRender').onclick=()=>refreshDurableRenderHistory(true);
+
 
 /* DOWNLOAD AND PROJECT MANAGEMENT */
 
