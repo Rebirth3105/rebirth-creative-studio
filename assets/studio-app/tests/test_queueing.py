@@ -26,7 +26,8 @@ class QueueingTests(unittest.TestCase):
 
     def test_provider_poll_uses_delayed_scheduler_and_attempt_scoped_id(self):
         job_id = str(uuid.uuid4())
-        from unittest.mock import Mock\n        queue = Mock()
+        from unittest.mock import Mock
+        queue = Mock()
         with patch("queueing.get_queue", return_value=queue):
             result = enqueue_provider_poll(job_id, attempt=3, delay_seconds=15)
         self.assertEqual(result, f"rebirth-provider-poll-{job_id}-3")
