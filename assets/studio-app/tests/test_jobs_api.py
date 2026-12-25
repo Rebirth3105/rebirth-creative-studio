@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 from auth_routes import _memory_hits, _memory_lock, get_auth_db, router as auth_router
 from jobs import router as jobs_router
-from models import Base
+from models import Asset, Base, User
 from projects import router as projects_router
 from providers import Capability, ProviderHealth
 
@@ -88,6 +88,8 @@ class ProviderJobApiTests(unittest.IsolatedAsyncioTestCase):
         self.registry_patch.start()
         self.queue_patch = patch("jobs.enqueue_provider_job")
         self.enqueue = self.queue_patch.start()
+        self.render_queue_patch = patch("jobs.enqueue_render_job")
+        self.enqueue_render = self.render_queue_patch.start()
         self.storage_patch = patch("jobs.S3MediaStorage", return_value=FakeStorage())
         self.storage_patch.start()
         csrf = (await self.client.get("/api/auth/csrf")).json()["csrf_token"]
@@ -109,6 +111,7 @@ class ProviderJobApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.registry_patch.stop()
         self.queue_patch.stop()
+        self.render_queue_patch.stop()
         self.storage_patch.stop()
         await self.client.aclose()
         self.env.stop()
@@ -182,6 +185,69 @@ class ProviderJobApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cancelled.status_code, 200)
         self.assertEqual(cancelled.json()["state"], "CANCELLED")
 
+
+    async def test_durable_render_requires_owned_verified_assets_and_is_idempotent(self):
+        import uuid
+        with self.factory() as db:
+            owner = db.query(User).filter(User.email == "job-owner@example.com").first()
+            asset = Asset(
+                owner_id=owner.id,
+                project_id=uuid.UUID(self.project_id),
+                kind="source_video",
+                storage_key=f"users/{owner.id}/projects/{self.project_id}/source_video/source.mp4",
+                mime_type="video/mp4",
+                size_bytes=1024,
+                sha256="a" * 64,
+                status="READY",
+                metadata_json={},
+            )
+            db.add(asset)
+            db.commit()
+            asset_id = str(asset.id)
+
+        body = {
+            "project_id": self.project_id,
+            "asset_ids": [asset_id],
+            "idempotency_key": "render-request-001",
+        }
+        created = await self.client.post(
+            "/api/jobs/renders", headers={"X-CSRF-Token": self.csrf}, json=body
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertEqual(created.json()["provider"], "ffmpeg")
+        self.assertEqual(created.json()["capability"], "video_render")
+        self.assertEqual(created.json()["state"], "QUEUED")
+        self.enqueue_render.assert_called_once_with(created.json()["id"])
+
+        duplicate = await self.client.post(
+            "/api/jobs/renders", headers={"X-CSRF-Token": self.csrf}, json=body
+        )
+        self.assertEqual(duplicate.status_code, 200, duplicate.text)
+        self.assertEqual(duplicate.json()["id"], created.json()["id"])
+        self.enqueue_render.assert_called_once()
+
+        status = await self.client.get("/api/jobs/" + created.json()["id"])
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.json()["capability"], "video_render")
+
+        cancelled = await self.client.post(
+            "/api/jobs/" + created.json()["id"] + "/cancel",
+            headers={"X-CSRF-Token": self.csrf},
+        )
+        self.assertEqual(cancelled.status_code, 200)
+        self.assertEqual(cancelled.json()["state"], "CANCELLED")
+
+    async def test_durable_render_rejects_unowned_or_missing_source_assets(self):
+        body = {
+            "project_id": self.project_id,
+            "asset_ids": [str(uuid.uuid4())],
+            "idempotency_key": "render-request-002",
+        }
+        response = await self.client.post(
+            "/api/jobs/renders", headers={"X-CSRF-Token": self.csrf}, json=body
+        )
+        self.assertEqual(response.status_code, 404)
+        self.enqueue_render.assert_not_called()
 
     async def test_user_budget_and_active_job_quota_are_enforced(self):
         body = {
