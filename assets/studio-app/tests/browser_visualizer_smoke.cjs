@@ -120,7 +120,7 @@ function makeWav(seconds = 4, sampleRate = 44100) {
       'Mix export must be stereo 44.1 kHz');
     assert(Number(mixStream.duration) >= 6.1 && Number(mixStream.duration) <= 6.3,
       `Expected the 2.2-second reverb/delay tail to be rendered; got ${mixStream.duration}`);
-    const mixPcm = execFileSync('ffmpeg', ['-v','error','-i',mixOutput,'-f','s16le','-ac','2','-ar','44100','pipe:1']);
+    const mixPcm = execFileSync('ffmpeg', ['-v','error','-i',mixOutput,'-f','s16le','-ac','2','-ar','44100','pipe:1'], { maxBuffer: 8 * 1024 * 1024 });
     assert(mixPcm.length > 100000, 'Mixdown decoded to too few PCM bytes');
     let mixPeak=0;for(let i=0;i+1<mixPcm.length;i+=2)mixPeak=Math.max(mixPeak,Math.abs(mixPcm.readInt16LE(i)));
     assert(mixPeak>100,'Rendered mixdown is silent');
