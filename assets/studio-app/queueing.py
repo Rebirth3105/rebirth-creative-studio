@@ -64,6 +64,7 @@ def enqueue_render_job(job_id: str, redis_url: str | None = None) -> str:
         raise ValueError("Render job ID must be a UUID.") from exc
     rq_id = f"rebirth-render-{normalized}"
     from rq import Retry
+    from worker import render_job_failure_callback
 
     queue.enqueue(
         "worker.process_render_job",
@@ -73,7 +74,7 @@ def enqueue_render_job(job_id: str, redis_url: str | None = None) -> str:
         result_ttl=24 * 60 * 60,
         failure_ttl=7 * 24 * 60 * 60,
         retry=Retry(max=2, interval=[30, 120]),
-        on_failure="worker.render_job_failure_callback",
+        on_failure=render_job_failure_callback,
     )
     return rq_id
 
