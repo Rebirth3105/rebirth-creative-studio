@@ -765,7 +765,10 @@ $('exportWav').onclick=async()=>{
                 decodedTracks.push({item,buffer});
             }
         }finally{await decodeContext.close();}
-        const frames=Math.ceil(total*sampleRate);
+        const effectTail=decodedTracks.some(({item})=>(Number(item.reverb)||0)>0||(Number(item.delay)||0)>0)?2.2:0;
+        const renderDuration=total+effectTail;
+        if(renderDuration>maxDuration)throw Error('The selected effect tails would exceed the 3-minute render limit. Shorten the project or reduce reverb/delay.');
+        const frames=Math.ceil(renderDuration*sampleRate);
         if(frames*2*4>256*1024*1024)throw Error('Estimated mix memory exceeds the 256 MiB safety limit.');
         const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
         if(!Offline)throw Error('Offline audio rendering is not supported by this browser.');
