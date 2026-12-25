@@ -8,7 +8,7 @@ REBIRTH CREATIVE STUDIO is an existing FastAPI/browser creative studio. The curr
 - Browser-local audio/video import, preview, basic arrangement, and project JSON backup/import.
 - Local deterministic English lyrics template generation; this is not an AI model.
 - Browser WAV export for decoded audio buffers, with current limitations.
-- Optional FastAPI + FFmpeg MP4 concatenation endpoint. It runs synchronously in the web request.
+- Durable FFmpeg MP4 rendering from verified private project assets, queued through Redis/RQ with persisted progress, cancellation, output validation and private MP4 storage. The legacy `/api/render-video` upload endpoint remains synchronous for compatibility; the Video Editor uses the durable job API.
 
 ## Feature branch implementation
 
@@ -34,7 +34,7 @@ These are implementation foundations, not production proof. No real provider gen
 - No isolated singing-vocal adapter, native multitrack stems, source separation, speech synthesis, real AI audio-to-video generation, full DSP mixing/mastering, or verified MP3 export is implemented. Image-to-video has a Runway Gen-4 Turbo vertical slice, but live provider acceptance remains pending. Authenticated speech transcription and forced alignment are implemented as durable Redis/RQ tasks with PostgreSQL state, owner-scoped polling, idempotent transcription submissions, private audio storage, and consent revalidation immediately before provider transfer; real-provider acceptance still requires operator credentials and staging infrastructure. The local audio-reactive visualizer is not an AI generation substitute.
 - Cloud project manifests persist lyrics and metadata. The feature branch supports authenticated direct-to-private-S3 upload intents, verified completion, per-user storage quota, and signed downloads when a bucket is configured. Private-storage rights confirmation and external-provider consent are separate records. Provider consent is bound to one audio asset, provider, purpose and disclosure version, can be revoked, and is checked server-side before an audio-to-video job estimate/submission. No audio-to-video provider adapter is available yet, so consent alone does not enable generation.
 - Lyrics Studio and Video Editor now include cost-confirmed controls for real AI lyrics, instrumental/full-song generation, and Runway text-to-video jobs. They remain unavailable until provider credentials, pricing, database, Redis, and private S3 are configured.
-- Asynchronous provider task polling now uses durable delayed RQ jobs; it does not hold a worker process in a sleep/poll loop. The existing FFmpeg render remains synchronous and is not yet a durable background render job.
+- Asynchronous provider polling and local FFmpeg rendering use durable RQ jobs. FFmpeg source clips must first be uploaded and verified in private project storage; `/api/jobs/renders` creates a persistent job, `/api/jobs/{id}` reports progress, and the completed MP4 is saved as a private `render` asset. The legacy `/api/render-video` endpoint remains synchronous and is not used by the current Video Editor.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md), [provider research and licensing notes](docs/PROVIDER-RESEARCH.md), [authentication and API configuration](docs/AUTHENTICATION.md), [external media consent and local visualizer](docs/EXTERNAL-MEDIA-CONSENT.md), and [server-side environment placeholders](assets/studio-app/.env.example).
 
@@ -56,7 +56,7 @@ The feature branch requires PostgreSQL, Redis, a private S3-compatible bucket, a
 - Set `DATABASE_URL`, then review and apply the Alembic migration against staging before production.
 - Set `AUTH_SECRET_KEY`, `APP_BASE_URL`, `REGISTRATION_INVITE_CODE`, and exact `ALLOWED_ORIGINS` values if cross-origin access is required. Never use wildcard origins with credentialed requests.
 - Set `REDIS_URL` and deploy a separate Render Background Worker:
-  `rq worker --with-scheduler --url "$REDIS_URL" rebirth-provider-jobs rebirth-transcription-jobs` (the scheduler is required for durable delayed provider-status polls; the same worker listens for generation and transcription/alignment tasks).
+  `rq worker --with-scheduler --url "$REDIS_URL" rebirth-provider-jobs rebirth-transcription-jobs` (the scheduler is required for delayed provider-status polls; the same worker listens for provider generation, transcription/alignment, and FFmpeg render jobs).
 - Configure private S3 endpoint, region, bucket, and least-privilege credentials.
 - Configure provider-specific API keys, model IDs, and current pricing inputs.
 - Set `AI_USER_DAILY_BUDGET_USD`; optional global budget and active-job limit are also available.
