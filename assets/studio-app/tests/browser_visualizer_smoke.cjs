@@ -324,12 +324,16 @@ function makeWav(seconds = 4, sampleRate = 44100) {
       '-v', 'error', '-i', output, '-map', '0:v:0',
       '-progress', 'pipe:1', '-nostats', '-f', 'null', '-'
     ], { encoding: 'utf8' });
-    const decodedFrames = decodeProgress.split('\n').filter(line => line.startsWith('frame='))
+    const progressLines = decodeProgress.split('\n');
+    const decodedFrames = progressLines.filter(line => line.startsWith('frame='))
       .map(line => Number(line.slice(6))).filter(Number.isFinite).at(-1) || 0;
     assert(decodedFrames >= 10, `Recorded video decoded to too few frames: ${decodedFrames}`);
-    const parseFrameRate = value => { const [numerator, denominator] = String(value || '').split('/').map(Number); return denominator > 0 ? numerator / denominator : 0; };
-    const fps = parseFrameRate(videoStream.avg_frame_rate) || parseFrameRate(videoStream.r_frame_rate) || 30;
-    const videoDuration = decodedFrames / (fps || 30);
+    // Chromium's WebM stream can advertise a nominal frame rate that differs
+    // from the actual capture cadence. Use FFmpeg's decoded media timestamp,
+    // not frameCount / nominalFPS, to measure the real video duration.
+    const timestampLine = progressLines.filter(line => line.startsWith('out_time_us=')).at(-1);
+    const videoDuration = timestampLine ? Number(timestampLine.slice('out_time_us='.length)) / 1_000_000 : 0;
+    assert(videoDuration > 0, 'FFmpeg did not report a decoded video presentation timestamp');
     assert(videoDuration >= 1.0 && videoDuration <= 3.5, `Unexpected decoded video duration: ${videoDuration}`);
     assert(Math.abs(videoDuration - audioDuration) <= 1.0,
       `Audio/video duration drift exceeds tolerance (audio ${audioDuration.toFixed(2)}s, video ${videoDuration.toFixed(2)}s)`);
