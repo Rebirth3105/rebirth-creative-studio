@@ -51,6 +51,9 @@ class QueueingTests(unittest.TestCase):
         self.assertEqual(args[1], job_id)
         self.assertEqual(kwargs["job_id"], result)
         self.assertEqual(kwargs["job_timeout"], 7200)
+        self.assertEqual(kwargs["retry"].max, 2)
+        self.assertEqual(kwargs["retry"].interval, [30, 120])
+        self.assertEqual(kwargs["on_failure"].__name__, "render_job_failure_callback")
 
     def test_provider_poll_rejects_invalid_attempt_and_delay(self):
         job_id = str(uuid.uuid4())
