@@ -32,7 +32,7 @@ jobs:
       - name: Check browser JavaScript syntax
         run: node --check assets/studio-app/static/app.js
 
-  # Browser acceptance covers real microphone capture, pause/resume, take playback/download, and local visualizer rendering with bounded waits.
+  # Browser acceptance covers real microphone capture, pause/resume, decoded take playback/download, and local visualizer rendering.
   browser-visualizer:
     runs-on: ubuntu-latest
     steps:
