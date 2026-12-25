@@ -19,6 +19,20 @@
 <div id="transcriptWords" class="tracks empty">Word and character timing data will appear here.</div>
 </div><div class="panel"><h3>Private cloud media storage</h3><p>Uploads your selected source audio to your private project storage. This step does not send the audio to an AI provider.</p><label><input id="cloudAudioRights" type="checkbox"> I confirm that I own or have permission to upload and store this media in my private REBIRTH project storage.</label><button id="uploadAudioCloud">Upload imported audio to private cloud storage</button><p id="cloudAudioStatus" class="muted" aria-live="polite">Sign in, save the project, and select files before uploading.</p></div><div class="panel"><h3>Non-destructive clip editing</h3><p>Set each clip’s source In/Out points, add fade-in and fade-out envelopes, and split at the shared project playhead. These edits preserve the original recording. Mix and vocal/instrumental category exports apply trim, fades, track gain/pan automation, mute, solo, EQ, compression, reverb, delay and the master gain/peak-control chain in an offline render, including effect-tail time. Individual track stems bypass master processing to preserve track-level balance. The EQ uses low/mid/high tone controls; compression is a fixed-ratio dynamics processor; reverb and delay are adjustable send effects. Pitch correction, LUFS loudness metering, true-peak limiting and advanced mastering tools are not yet available.</p></div></section>
 <section id="video" class="view"><div class="section-head"><div><p class="eyebrow">VISUAL STORYTELLING</p><h2>Video Editor</h2><p>Import footage and preview a simple sequence. MP4 render is handled by FFmpeg on the backend.</p></div><label class="primary upload">＋ Import video<input id="videoFiles" type="file" accept="video/*" multiple></label></div><div class="panel video-panel"><video id="videoPreview" controls playsinline></video><div class="transport"><button id="renderVideo" class="primary">Render MP4 with FFmpeg</button><span id="videoStatus">No clips imported</span></div><div id="videoTracks" class="tracks empty">Your video clips will appear here.</div></div>
+<div class="panel" id="durableRenderPanel">
+<h3>Cloud render queue</h3>
+<p>Upload selected clips to your private project storage, then render them on the background FFmpeg worker. The job remains in your project history if you close this page.</p>
+<label><input id="renderSourceRights" type="checkbox"> I confirm that I own or have permission to store and process these video clips in my private project.</label>
+<button id="uploadVideoClipsCloud">Upload selected clips to private project storage</button>
+<p id="renderUploadStatus" class="muted" aria-live="polite">Sign in and save this project before uploading source clips.</p>
+<div class="controls">
+<button id="startDurableRender" class="primary">Queue durable MP4 render</button>
+<button id="cancelDurableRender" disabled>Cancel render</button>
+<button id="restoreDurableRender">Refresh render history</button>
+</div>
+<p id="durableRenderStatus" class="muted" aria-live="polite">No background render selected.</p>
+<a id="durableRenderDownload" hidden download="rebirth-video-export.mp4">Download rendered MP4</a>
+</div>
 <div class="panel" id="audioVisualizerPanel">
 <h3>Audio-reactive visualizer</h3>
 <p><strong>NON-AI · LOCAL PROCESSING ONLY.</strong> This creates a real-time animated canvas from the selected audio waveform and records it as a WebM video in your browser. Your audio is not sent to an AI provider.</p>
