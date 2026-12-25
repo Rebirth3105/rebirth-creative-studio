@@ -8,6 +8,12 @@ from __future__ import annotations
 import asyncio
 import random
 import uuid
+import os
+import time
+import hashlib
+import subprocess
+import tempfile
+from pathlib import Path
 from decimal import Decimal
 from typing import Any
 
@@ -19,6 +25,7 @@ from assets import CONSENT_PURPOSE, IMAGE_CONSENT_PURPOSE, create_provider_sourc
 from providers import Capability, JobState as AdapterJobState
 from queueing import enqueue_provider_poll
 from provider_adapters import build_provider_registry
+from storage import S3MediaStorage
 
 
 _ENGINE = None
@@ -438,3 +445,251 @@ def process_provider_job(job_id: str) -> str:
         _update_job(factory, parsed_id, state="FAILED", error_code="provider_request_failed",
                     error_message="The provider request failed. Check server diagnostics without exposing credentials.")
         return "FAILED"
+
+
+
+def _run_render_command(command: list[str], job_id: uuid.UUID, factory: Any,
+                        stderr_path: Path, timeout_seconds: int = 600) -> None:
+    """Run FFmpeg while checking durable cancellation and enforcing a deadline."""
+    started = time.monotonic()
+    with stderr_path.open("wb") as stderr_file:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr_file,
+        )
+        while process.poll() is None:
+            if _is_cancelled(factory, job_id):
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+                raise RuntimeError("cancelled")
+            if time.monotonic() - started > timeout_seconds:
+                process.kill()
+                process.wait()
+                raise TimeoutError("FFmpeg processing exceeded its time limit.")
+            time.sleep(1)
+        if process.returncode:
+            tail = stderr_path.read_bytes()[-1200:].decode("utf-8", errors="replace")
+            raise RuntimeError("FFmpeg could not process the selected source media: " + tail)
+
+
+def process_render_job(job_id: str) -> str:
+    """Render verified project video assets in the background and persist an MP4."""
+    parsed_id = uuid.UUID(str(job_id))
+    engine = _get_worker_engine()
+    factory = session_factory(engine)
+    with factory() as session:
+        row = session.query(ProviderJobRecord).filter(
+            ProviderJobRecord.id == parsed_id
+        ).with_for_update().first()
+        if row is None:
+            raise ValueError("Render job record does not exist.")
+        if row.state in {"CANCELLED", "COMPLETED", "FAILED"}:
+            return row.state
+        if row.provider != "ffmpeg" or row.capability != "video_render":
+            row.state = "FAILED"
+            row.error_code = "invalid_render_job"
+            row.error_message = "The queued task is not a valid FFmpeg render job."
+            session.commit()
+            return "FAILED"
+        try:
+            source_ids = [uuid.UUID(value) for value in (row.request_json or {}).get("asset_ids", [])]
+        except (TypeError, ValueError):
+            source_ids = []
+        if not 1 <= len(source_ids) <= 12:
+            row.state = "FAILED"
+            row.error_code = "invalid_render_sources"
+            row.error_message = "The render job must contain between one and twelve verified source clips."
+            session.commit()
+            return "FAILED"
+        source_rows = session.query(Asset).filter(
+            Asset.id.in_(source_ids),
+            Asset.owner_id == row.owner_id,
+            Asset.project_id == row.project_id,
+            Asset.status == "READY",
+        ).all()
+        by_id = {asset.id: asset for asset in source_rows}
+        if len(by_id) != len(source_ids):
+            row.state = "FAILED"
+            row.error_code = "render_source_unavailable"
+            row.error_message = "One or more verified source clips are no longer available."
+            session.commit()
+            return "FAILED"
+        sources = [{
+            "id": str(by_id[item].id),
+            "storage_key": by_id[item].storage_key,
+            "mime_type": by_id[item].mime_type,
+            "size_bytes": int(by_id[item].size_bytes),
+        } for item in source_ids]
+        if any(item["mime_type"] not in {"video/mp4", "video/quicktime", "video/webm"}
+               or item["size_bytes"] <= 0 or item["size_bytes"] > 250 * 1024 * 1024
+               for item in sources) or sum(item["size_bytes"] for item in sources) > 500 * 1024 * 1024:
+            row.state = "FAILED"
+            row.error_code = "render_source_invalid"
+            row.error_message = "Render sources exceed the supported type or size limits."
+            session.commit()
+            return "FAILED"
+        owner_id = str(row.owner_id)
+        project_id = str(row.project_id)
+        row.state = "RUNNING"
+        row.progress = Decimal("1")
+        row.error_code = None
+        row.error_message = None
+        session.commit()
+
+    storage = S3MediaStorage()
+    temporary_key = None
+    try:
+        storage.assert_ready()
+        with tempfile.TemporaryDirectory(prefix="rebirth-render-") as temp_dir:
+            root = Path(temp_dir)
+            normalized: list[Path] = []
+            for index, source in enumerate(sources):
+                if _is_cancelled(factory, parsed_id):
+                    return "CANCELLED"
+                extension = {"video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm"}[source["mime_type"]]
+                input_path = root / f"source-{index:02d}{extension}"
+                storage._validate_key(source["storage_key"])
+                response = storage.client.get_object(Bucket=storage.config.bucket, Key=source["storage_key"])
+                body = response["Body"]
+                total = 0
+                try:
+                    with input_path.open("wb") as output_file:
+                        while True:
+                            chunk = body.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            total += len(chunk)
+                            if total > source["size_bytes"] or total > 250 * 1024 * 1024:
+                                raise RuntimeError("Source media exceeded its verified size.")
+                            output_file.write(chunk)
+                finally:
+                    body.close()
+                if total != source["size_bytes"]:
+                    raise RuntimeError("A source media object was incomplete.")
+                probe = subprocess.run(
+                    ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+                     "-of", "default=noprint_wrappers=1", str(input_path)],
+                    capture_output=True, text=True, timeout=30,
+                )
+                if probe.returncode or "video" not in probe.stdout.splitlines():
+                    raise RuntimeError("A source clip does not contain a readable video stream.")
+                has_audio = "audio" in probe.stdout.splitlines()
+                normalized_path = root / f"normalized-{index:02d}.mp4"
+                common = [
+                    "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                    "-i", str(input_path),
+                ]
+                if not has_audio:
+                    common.extend(["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"])
+                common.extend([
+                    "-map", "0:v:0", "-map", "0:a:0" if has_audio else "1:a:0",
+                    "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                    "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+                    "-shortest", "-movflags", "+faststart", str(normalized_path),
+                ])
+                _run_render_command(common, parsed_id, factory, root / f"normalize-{index:02d}.log")
+                normalized.append(normalized_path)
+                _update_job(factory, parsed_id, state="RUNNING",
+                            progress=Decimal(str(5 + (index + 1) * 65 / len(sources))))
+            if _is_cancelled(factory, parsed_id):
+                return "CANCELLED"
+            listing = root / "concat.txt"
+            listing.write_text(
+                "".join("file '" + item.as_posix().replace("'", "'\\''") + "'\n" for item in normalized),
+                encoding="utf-8",
+            )
+            output_path = root / "rebirth-export.mp4"
+            _run_render_command([
+                "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "concat", "-safe", "0", "-i", str(listing),
+                "-c", "copy", "-movflags", "+faststart", str(output_path),
+            ], parsed_id, factory, root / "concat.log")
+            if _is_cancelled(factory, parsed_id):
+                return "CANCELLED"
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration,size:stream=codec_type,codec_name",
+                 "-of", "json", str(output_path)],
+                capture_output=True, text=True, timeout=30,
+            )
+            if probe.returncode:
+                raise RuntimeError("The rendered MP4 could not be inspected.")
+            import json
+            metadata = json.loads(probe.stdout)
+            streams = metadata.get("streams", [])
+            video_streams = [item for item in streams if item.get("codec_type") == "video"]
+            duration = float((metadata.get("format") or {}).get("duration", 0))
+            size_bytes = output_path.stat().st_size
+            if not video_streams or duration <= 0 or size_bytes <= 0 or size_bytes > 500 * 1024 * 1024:
+                raise RuntimeError("The MP4 output failed media validation or exceeded 500 MiB.")
+            digest = hashlib.sha256()
+            with output_path.open("rb") as rendered:
+                for chunk in iter(lambda: rendered.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            with output_path.open("rb") as rendered:
+                stored = storage.put_fileobj(
+                    owner_id, project_id, "render", "video/mp4",
+                    rendered, size_bytes, digest.hexdigest(),
+                )
+            temporary_key = stored["storage_key"]
+            with factory() as session:
+                row = session.query(ProviderJobRecord).filter(
+                    ProviderJobRecord.id == parsed_id
+                ).with_for_update().first()
+                if row is None or row.state == "CANCELLED":
+                    storage.delete(temporary_key)
+                    return "CANCELLED"
+                asset = Asset(
+                    owner_id=row.owner_id,
+                    project_id=row.project_id,
+                    kind="render",
+                    storage_key=stored["storage_key"],
+                    mime_type="video/mp4",
+                    size_bytes=stored["size_bytes"],
+                    sha256=stored["sha256"],
+                    metadata_json={
+                        "renderer": "ffmpeg",
+                        "job_id": str(row.id),
+                        "duration_seconds": duration,
+                        "video_codec": video_streams[0].get("codec_name"),
+                        "source_asset_ids": [item["id"] for item in sources],
+                    },
+                )
+                session.add(asset)
+                session.flush()
+                row.result_asset_id = asset.id
+                row.result_json = {
+                    "duration_seconds": duration,
+                    "size_bytes": size_bytes,
+                    "mime_type": "video/mp4",
+                    "source_count": len(sources),
+                    "video_codec": video_streams[0].get("codec_name"),
+                }
+                row.state = "COMPLETED"
+                row.progress = Decimal("100")
+                row.error_code = None
+                row.error_message = None
+                session.commit()
+        return "COMPLETED"
+    except Exception as exc:
+        if temporary_key:
+            try:
+                storage.delete(temporary_key)
+            except Exception:
+                pass
+        if str(exc) == "cancelled" or _is_cancelled(factory, parsed_id):
+            return "CANCELLED"
+        _update_job(
+            factory, parsed_id, state="FAILED",
+            error_code="ffmpeg_render_failed",
+            error_message="FFmpeg could not complete or validate this render. Check the source clips and worker diagnostics.",
+        )
+        return "FAILED"
+
+
