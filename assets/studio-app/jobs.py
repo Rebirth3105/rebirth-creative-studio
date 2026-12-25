@@ -398,6 +398,7 @@ def create_render_job(body: RenderCreateRequest, request: Request,
     except Exception:
         raise HTTPException(503, "Private media storage is unavailable; no render was queued.")
 
+    _lock_submission_budget(user.id, db)
     existing = db.query(ProviderJobRecord).filter(
         ProviderJobRecord.owner_id == user.id,
         ProviderJobRecord.idempotency_key == body.idempotency_key,
@@ -409,7 +410,6 @@ def create_render_job(body: RenderCreateRequest, request: Request,
         return _safe_result(existing)
 
     reservation = min(500 * 1024 * 1024, max(2 * 1024 * 1024, total_input * 2))
-    _lock_submission_budget(user.id, db)
     _check_storage_quota(user.id, reservation, db)
     job = ProviderJobRecord(
         owner_id=user.id,
@@ -468,7 +468,7 @@ def cancel_job(job_id: str, request: Request, user: User = Depends(get_current_u
         return _safe_result(row)
     if row.state == "VALIDATING":
         raise HTTPException(409, "The worker is validating the request. Cancellation is available before submission or for supported running tasks.")
-    if row.state == "RUNNING" and row.provider != "runway":
+    if row.state == "RUNNING" and row.provider not in {"runway", "ffmpeg"}:
         raise HTTPException(409, "This provider call cannot be interrupted after submission.")
     row.state = "CANCELLED"
     row.error_code = "cancelled_by_user"
