@@ -44,6 +44,9 @@ jobs:
         run: |
           npm install --no-save playwright
           npx playwright install --with-deps chromium
+      - name: Verify real microphone recording, pause, resume, playback and download in Chromium
+        working-directory: assets/studio-app
+        run: node tests/browser_recorder_smoke.cjs
       - name: Record and inspect visualizer WebM in Chromium
         working-directory: assets/studio-app
         run: |
