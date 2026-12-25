@@ -293,6 +293,7 @@ function renderTakes(){
 
         const audio=document.createElement('audio');
         audio.controls=true;
+        audio.preload='metadata';
         audio.src=t.url;
 
         const dl=document.createElement('button');
@@ -310,6 +311,7 @@ function renderTakes(){
 
         row.append(label,audio,dl,add);
         el.append(row);
+        audio.load();
     });
 }
 
