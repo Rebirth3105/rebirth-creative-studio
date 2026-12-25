@@ -1016,7 +1016,7 @@ async function uploadVideoClipsToCloud(){
         for(let index=0;index<pending.length;index++){
             const item=pending[index],file=item.file;
             if(file.size<=0||file.size>250*1024*1024)throw Error(file.name+' exceeds the 250 MiB per-clip limit.');
-            const mime=file.type||({mp4:'video/mp4',mov:'video/quicktime',m4v:'video/mp4',webm:'video/webm',mkv:'video/webm'}[String(file.name).toLowerCase().split('.').pop()]||'');
+            const mime=file.type||({mp4:'video/mp4',mov:'video/quicktime',m4v:'video/mp4',webm:'video/webm'}[String(file.name).toLowerCase().split('.').pop()]||'');
             if(!['video/mp4','video/quicktime','video/webm'].includes(mime))throw Error('Unsupported video format for '+file.name+'. Use MP4, MOV or WebM.');
             status.textContent='Uploading private clip '+(index+1)+' of '+pending.length+': '+file.name;
             const intent=await studioApi('/api/assets/upload-intents',{
