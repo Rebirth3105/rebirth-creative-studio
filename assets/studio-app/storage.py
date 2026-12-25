@@ -71,6 +71,10 @@ def validate_upload(kind: str, content_type: str, size_bytes: int) -> str:
         raise ValueError("Unsupported media content type.")
     if not isinstance(size_bytes, int) or size_bytes <= 0 or size_bytes > MAX_MEDIA_BYTES:
         raise ValueError("Media size must be between 1 byte and 500 MiB.")
+    if kind == "source_video" and content_type not in {"video/mp4", "video/quicktime", "video/webm"}:
+        raise ValueError("Source videos must be MP4, MOV or WebM files.")
+    if kind == "render" and content_type != "video/mp4":
+        raise ValueError("Rendered exports must use the MP4 video format.")
     if kind == "source_image" and (
         content_type not in {"image/jpeg", "image/png"} or size_bytes > 16 * 1024 * 1024
     ):
