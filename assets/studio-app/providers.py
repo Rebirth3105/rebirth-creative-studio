@@ -145,6 +145,8 @@ def enrich_capability_status(
         item = dict(original)
         capability = str(item.get("capability", ""))
         provider = str(item.get("provider", "")).strip().lower()
+        if provider in {"none", "null"}:
+            provider = ""
         try:
             capability_enum = Capability(capability)
         except ValueError:
