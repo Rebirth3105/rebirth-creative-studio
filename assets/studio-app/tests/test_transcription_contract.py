@@ -92,7 +92,7 @@ class TranscriptionContractTests(unittest.TestCase):
             rows = server.provider_capabilities()["capabilities"]
         for capability in ("transcription", "alignment"):
             row = next(item for item in rows if item["capability"] == capability)
-            self.assertEqual(row["state"], "configured_unverified")
+            self.assertEqual(row["state"], "pricing_unconfigured")
             self.assertFalse(row["available"])
             self.assertNotIn("test-", repr(row))
 
