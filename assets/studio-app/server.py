@@ -1,10 +1,19 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from starlette.background import BackgroundTask
 import os
+import logging
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pathlib import Path
+from provider_adapters import build_provider_registry
+from auth_routes import router as auth_router, get_current_user, require_csrf, _rate_limit
+from projects import router as projects_router
+from jobs import router as jobs_router
+from assets import router as assets_router
+from transcription import router as transcription_router, _api_key as speech_api_key
+from startup_config import validate_startup_configuration
 import tempfile
 import subprocess
 import shutil
@@ -13,6 +22,31 @@ import re
 ROOT = Path(__file__).parent
 
 app = FastAPI(title="REBIRTH Creative Studio")
+
+app.include_router(auth_router)
+app.include_router(projects_router)
+app.include_router(jobs_router)
+app.include_router(assets_router)
+app.include_router(transcription_router)
+allowed_origins = [origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "").split(",") if origin.strip()]
+if allowed_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-CSRF-Token", "X-Requested-With"],
+    )
+
+
+@app.on_event("startup")
+async def validate_runtime_configuration():
+    for warning in validate_startup_configuration():
+        logging.getLogger("rebirth.config").warning(warning)
+    # Recovery is best-effort: local/free mode can run without PostgreSQL/Redis.
+    # The scanner only requeues stale render records and skips active RQ jobs.
+    from render_recovery import reconcile_on_startup
+    reconcile_on_startup()
 
 app.mount(
     "/static",
@@ -38,6 +72,92 @@ def health():
         "status": "ok",
         "ffmpeg_available": bool(ffmpeg)
     }
+
+
+
+
+# ---------------- SAFE PROVIDER CAPABILITY STATUS ----------------
+
+@app.get("/api/capabilities")
+def provider_capabilities():
+    """Expose provider configuration state without exposing credentials."""
+    from providers import enrich_capability_status
+    rows = [
+        item for item in build_provider_registry().status()
+        if item["capability"] not in {"transcription", "alignment"}
+    ]
+    for capability, provider_env, operation in (
+        ("transcription", "AI_TRANSCRIPTION_PROVIDER", "transcription"),
+        ("alignment", "AI_ALIGNMENT_PROVIDER", "alignment"),
+    ):
+        provider = os.getenv(provider_env, "elevenlabs").strip().lower() or "elevenlabs"
+        credential_present = bool(speech_api_key(operation))
+        if provider != "elevenlabs":
+            state = "adapter_unavailable"
+            message = "No compatible adapter is installed for the selected speech-processing provider."
+        elif not credential_present:
+            state = "missing_credentials"
+            message = "ElevenLabs is selected, but its server-side speech-processing credential is missing."
+        else:
+            state = "configured_unverified"
+            message = "The dedicated ElevenLabs speech workflow is installed. Live health, pricing, private storage, database and worker readiness are still required."
+        rows.append({
+            "capability": capability,
+            "provider": provider,
+            "state": state,
+            "configured": provider == "elevenlabs",
+            "credential_present": credential_present,
+            "available": False,
+            "message": message,
+            "supported_capabilities": [capability] if provider == "elevenlabs" else [],
+        })
+    rows = enrich_capability_status(rows)
+    rows.extend([
+        {
+            "capability": "local_lyrics_template", "provider": "local",
+            "state": "available", "implementation_state": "implemented",
+            "configuration_state": "available", "credential_present": False,
+            "billing_model": "free_local", "billing_ready": True, "available": True,
+            "message": "Built-in English lyrics template generator; no external AI request.",
+            "supported_capabilities": ["lyrics_template"],
+        },
+        {
+            "capability": "human_vocal_recording", "provider": "browser",
+            "state": "available", "implementation_state": "implemented",
+            "configuration_state": "available", "credential_present": False,
+            "billing_model": "free_local", "billing_ready": True, "available": True,
+            "message": "Real microphone capture through browser MediaRecorder; no synthetic voice.",
+            "supported_capabilities": ["microphone_recording"],
+        },
+        {
+            "capability": "local_audio_editing", "provider": "browser",
+            "state": "available", "implementation_state": "implemented",
+            "configuration_state": "available", "credential_present": False,
+            "billing_model": "free_local", "billing_ready": True, "available": True,
+            "message": "Browser-based editing and WAV export; advanced mastering features are not included.",
+            "supported_capabilities": ["audio_editing", "wav_export"],
+        },
+        {
+            "capability": "local_audio_visualizer", "provider": "browser",
+            "state": "available", "implementation_state": "implemented",
+            "configuration_state": "available", "credential_present": False,
+            "billing_model": "free_local", "billing_ready": True, "available": True,
+            "message": "Local waveform-reactive WebM visualizer; not AI audio-to-video.",
+            "supported_capabilities": ["audio_visualizer"],
+        },
+        {
+            "capability": "ffmpeg_rendering", "provider": "ffmpeg",
+            "state": "available" if shutil.which("ffmpeg") else "dependency_missing",
+            "implementation_state": "implemented",
+            "configuration_state": "available" if shutil.which("ffmpeg") else "dependency_missing",
+            "credential_present": False, "billing_model": "free_local",
+            "billing_ready": True, "available": bool(shutil.which("ffmpeg")),
+            "message": "Local FFmpeg rendering; advanced timeline effects are not included."
+                if shutil.which("ffmpeg") else "FFmpeg executable is missing from the server image.",
+            "supported_capabilities": ["mp4_rendering"],
+        },
+    ])
+    return {"capabilities": rows}
 
 
 # ---------------- FREE LYRICS GENERATOR ----------------
@@ -192,7 +312,13 @@ Forever in our hearts.
 # ---------------- VIDEO RENDERING ----------------
 
 @app.post("/api/render-video")
-async def render_video(files: list[UploadFile] = File(...)):
+async def render_video(
+    request: Request,
+    files: list[UploadFile] = File(...),
+    user=Depends(get_current_user),
+):
+    require_csrf(request)
+    _rate_limit(request, "ffmpeg-render", limit=3, window=3600)
 
     if not shutil.which("ffmpeg"):
         raise HTTPException(
@@ -215,6 +341,7 @@ async def render_video(files: list[UploadFile] = File(...)):
     with tempfile.TemporaryDirectory(prefix="rebirth-") as tmp:
 
         paths = []
+        total_upload_size = 0
 
         for i, upload in enumerate(files):
 
@@ -245,6 +372,12 @@ async def render_video(files: list[UploadFile] = File(...)):
                             break
 
                         size += len(chunk)
+                        total_upload_size += len(chunk)
+                        if total_upload_size > 500 * 1024 * 1024:
+                            raise HTTPException(
+                                413,
+                                "Total upload size must be 500 MB or smaller."
+                            )
                         if size > 250 * 1024 * 1024:
                             raise HTTPException(
                                 413,
@@ -291,11 +424,15 @@ async def render_video(files: list[UploadFile] = File(...)):
                 str(out)
             ]
 
-            result = subprocess.run(
-                command,
-                capture_output=True,
-                text=True
-            )
+            try:
+                result = subprocess.run(
+                    command,
+                    capture_output=True,
+                    text=True,
+                    timeout=600
+                )
+            except subprocess.TimeoutExpired:
+                raise HTTPException(504, "Video normalization exceeded the 10-minute processing limit.")
 
             if result.returncode:
                 raise HTTPException(
@@ -316,25 +453,29 @@ async def render_video(files: list[UploadFile] = File(...)):
             encoding="utf-8"
         )
 
-        result = subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                str(listing),
-                "-c",
-                "copy",
-                "-movflags",
-                "+faststart",
-                str(output)
-            ],
-            capture_output=True,
-            text=True
-        )
+        try:
+            result = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    str(listing),
+                    "-c",
+                    "copy",
+                    "-movflags",
+                    "+faststart",
+                    str(output)
+                ],
+                capture_output=True,
+                text=True,
+                timeout=600
+            )
+        except subprocess.TimeoutExpired:
+            raise HTTPException(504, "Video concatenation exceeded the 10-minute processing limit.")
 
         if result.returncode:
             raise HTTPException(

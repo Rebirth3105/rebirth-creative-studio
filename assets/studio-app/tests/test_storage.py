@@ -1,0 +1,145 @@
+import unittest
+import uuid
+
+from storage import S3Config, make_object_key, validate_upload
+
+
+class StorageTests(unittest.TestCase):
+    def test_s3_config_requires_bucket_and_region(self):
+        with self.assertRaises(RuntimeError):
+            S3Config.from_env({"STORAGE_PROVIDER": "s3"})
+
+    def test_s3_credentials_must_be_a_pair(self):
+        with self.assertRaises(RuntimeError):
+            S3Config.from_env({
+                "STORAGE_PROVIDER": "s3", "S3_BUCKET": "private",
+                "S3_REGION": "us-east-1", "S3_ACCESS_KEY_ID": "only-half",
+            })
+
+    def test_upload_size_and_content_type_are_enforced(self):
+        self.assertEqual(validate_upload("source_audio", "audio/mpeg", 1024), "mp3")
+        with self.assertRaises(ValueError):
+            validate_upload("source_audio", "text/html", 100)
+        with self.assertRaises(ValueError):
+            validate_upload("source_audio", "audio/mpeg", 600 * 1024 * 1024)
+
+    def test_private_source_video_and_render_assets_accept_supported_mp4_types(self):
+        self.assertEqual(validate_upload("source_video", "video/mp4", 1024), "mp4")
+        self.assertEqual(validate_upload("source_video", "video/quicktime", 1024), "mov")
+        self.assertEqual(validate_upload("source_video", "video/webm", 1024), "webm")
+        self.assertEqual(validate_upload("render", "video/mp4", 1024), "mp4")
+        with self.assertRaises(ValueError):
+            validate_upload("source_video", "image/jpeg", 1024)
+
+    def test_source_image_upload_requires_jpeg_or_png_within_provider_limit(self):
+        self.assertEqual(validate_upload("source_image", "image/jpeg", 1024), "jpg")
+        self.assertEqual(validate_upload("source_image", "image/png", 1024), "png")
+        with self.assertRaisesRegex(ValueError, "Source images must be JPEG or PNG"):
+            validate_upload("source_image", "image/webp", 1024)
+        with self.assertRaisesRegex(ValueError, "Source images must be JPEG or PNG"):
+            validate_upload("source_image", "image/jpeg", 17 * 1024 * 1024)
+
+    def test_object_key_is_generated_and_owner_scoped(self):
+        owner = str(uuid.uuid4())
+        project = str(uuid.uuid4())
+        first = make_object_key(owner, project, "source_audio", "mp3")
+        second = make_object_key(owner, project, "source_audio", "mp3")
+        self.assertTrue(first.startswith(f"users/{owner}/projects/{project}/source_audio/"))
+        self.assertNotEqual(first, second)
+        self.assertNotIn("..", first)
+
+
+    def test_put_bytes_uses_private_encryption_and_content_hash(self):
+        class FakeClient:
+            def put_object(self, **kwargs):
+                self.kwargs = kwargs
+
+        from storage import S3MediaStorage
+        client = FakeClient()
+        config = S3Config(bucket="private-media", region="us-east-1")
+        storage = S3MediaStorage(config=config, client=client)
+        owner = str(uuid.uuid4())
+        result = storage.put_bytes(owner, None, "mix", "audio/mpeg", b"audio-data")
+        self.assertEqual(client.kwargs["ServerSideEncryption"], "AES256")
+        self.assertEqual(client.kwargs["ContentType"], "audio/mpeg")
+        self.assertEqual(client.kwargs["Metadata"]["sha256"], result["sha256"])
+        self.assertTrue(result["storage_key"].startswith(f"users/{owner}/"))
+
+
+    def test_put_fileobj_uploads_stream_with_private_encryption(self):
+        import hashlib
+        from io import BytesIO
+        from storage import S3MediaStorage
+
+        class FakeClient:
+            def put_object(self, **kwargs):
+                self.kwargs = kwargs
+
+        body = b"video-bytes"
+        client = FakeClient()
+        storage = S3MediaStorage(
+            config=S3Config(bucket="private-media", region="us-east-1"),
+            client=client,
+        )
+        result = storage.put_fileobj(
+            str(uuid.uuid4()), None, "generated_video", "video/mp4",
+            BytesIO(body), len(body), hashlib.sha256(body).hexdigest(),
+        )
+        self.assertEqual(client.kwargs["ServerSideEncryption"], "AES256")
+        self.assertEqual(client.kwargs["Body"].read(), body)
+        self.assertEqual(result["size_bytes"], len(body))
+
+
+    def test_verify_uploaded_object_streams_hash_and_checks_magic_bytes(self):
+        import hashlib
+        from io import BytesIO
+        from storage import S3MediaStorage
+
+        content = b"ID3" + b"\x04\x00" + b"\x00" * 600
+
+        class FakeClient:
+            def head_object(self, **kwargs):
+                return {"ContentLength": len(content), "ContentType": "audio/mpeg"}
+
+            def get_object(self, **kwargs):
+                return {"Body": BytesIO(content)}
+
+        storage = S3MediaStorage(
+            config=S3Config(bucket="private-media", region="us-east-1"),
+            client=FakeClient(),
+        )
+        key = f"users/{uuid.uuid4()}/projects/unassigned/source_audio/file.mp3"
+        verified = storage.verify_uploaded_object(key, len(content), "audio/mpeg")
+        self.assertEqual(verified["sha256"], hashlib.sha256(content).hexdigest())
+        self.assertEqual(verified["size_bytes"], len(content))
+
+    def test_verify_uploaded_object_rejects_mismatched_media_signature(self):
+        from io import BytesIO
+        from storage import S3MediaStorage
+
+        content = b"<html>not audio</html>"
+
+        class FakeClient:
+            def head_object(self, **kwargs):
+                return {"ContentLength": len(content), "ContentType": "audio/mpeg"}
+
+            def get_object(self, **kwargs):
+                return {"Body": BytesIO(content)}
+
+        storage = S3MediaStorage(
+            config=S3Config(bucket="private-media", region="us-east-1"),
+            client=FakeClient(),
+        )
+        key = f"users/{uuid.uuid4()}/projects/unassigned/source_audio/file.mp3"
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            storage.verify_uploaded_object(key, len(content), "audio/mpeg")
+
+    def test_invalid_owner_and_kind_are_rejected(self):
+        with self.assertRaises(ValueError):
+            make_object_key("../owner", None, "source_audio", "mp3")
+        with self.assertRaises(ValueError):
+            make_object_key(str(uuid.uuid4()), None, "unknown", "mp3")
+
+
+if __name__ == "__main__":
+    unittest.main()
