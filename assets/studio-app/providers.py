@@ -139,49 +139,67 @@ def enrich_capability_status(
     if not quota_ready:
         infrastructure_missing.append("MAX_USER_STORAGE_BYTES")
 
+    all_implemented = set().union(*IMPLEMENTED_PROVIDER_CAPABILITIES.values())
     enriched: list[dict[str, Any]] = []
     for original in rows:
         item = dict(original)
         capability = str(item.get("capability", ""))
         provider = str(item.get("provider", "")).strip().lower()
-        implemented = capability in {
-            cap.value for cap in IMPLEMENTED_PROVIDER_CAPABILITIES.get(provider, frozenset())
-        }
-        if capability in {Capability.TRANSCRIPTION.value, Capability.ALIGNMENT.value}:
-            implemented = provider == "elevenlabs"
+        try:
+            capability_enum = Capability(capability)
+        except ValueError:
+            capability_enum = None
+        if capability_enum in {Capability.TRANSCRIPTION, Capability.ALIGNMENT}:
+            implemented = True
+            provider_supported = provider == "elevenlabs"
+        else:
+            implemented = capability_enum in all_implemented if capability_enum else False
+            provider_supported = capability_enum in IMPLEMENTED_PROVIDER_CAPABILITIES.get(
+                provider, frozenset()
+            ) if capability_enum else False
+
         item["implementation_state"] = "implemented" if implemented else "unsupported"
         item["configuration_state"] = str(item.get("state", "unconfigured"))
         item["billing_model"] = "metered" if implemented else "not_applicable"
+        missing_pricing = [
+            name for name in CAPABILITY_PRICING_ENV.get(capability, ())
+            if not values.get(name, "").strip()
+        ]
 
         if not implemented:
             item["state"] = "unsupported"
             item["message"] = "No production adapter is registered for this capability."
+        elif not provider:
+            item["state"] = "unconfigured"
+            item["message"] = "Select a supported provider before configuring credentials."
+        elif not provider_supported:
+            item["state"] = "adapter_unavailable"
+            item["message"] = "This capability is implemented, but the selected provider has no compatible adapter."
         elif not item.get("credential_present"):
             item["state"] = "missing_credentials"
             item["message"] = "The installed provider requires a server-side API credential."
+        elif missing_pricing:
+            item["state"] = "pricing_unconfigured"
+            item["message"] = "Provider pricing is not configured; generation remains blocked."
+        elif not budget_ready:
+            item["state"] = "paid_generation_disabled"
+            item["message"] = "No positive daily user budget is configured; metered generation is disabled."
+        elif infrastructure_missing:
+            item["state"] = "infrastructure_blocked"
+            item["message"] = "Required job, database, quota or private media storage is not ready."
         else:
-            missing_pricing = [
-                name for name in CAPABILITY_PRICING_ENV.get(capability, ())
-                if not values.get(name, "").strip()
-            ]
-            if missing_pricing:
-                item["state"] = "pricing_unconfigured"
-                item["message"] = "Provider pricing is not configured; generation remains blocked."
-            elif not budget_ready:
-                item["state"] = "paid_generation_disabled"
-                item["message"] = "No positive daily user budget is configured; metered generation is disabled."
-            elif infrastructure_missing:
-                item["state"] = "infrastructure_blocked"
-                item["message"] = "Required job, database, quota or private media storage is not ready."
-            else:
-                item["state"] = "configured_unverified"
-                item["message"] = "Configuration gates pass; a live provider health check and real job acceptance are still required."
+            item["state"] = "configured_unverified"
+            item["message"] = "Configuration gates pass; a live provider health check and real job acceptance are still required."
+
         item["available"] = False
-        item["billing_ready"] = bool(implemented and budget_ready and not infrastructure_missing)
+        item["billing_ready"] = bool(
+            implemented and provider_supported and budget_ready
+            and not missing_pricing and not infrastructure_missing
+        )
+        item["missing_pricing"] = missing_pricing
         item["missing_infrastructure"] = list(infrastructure_missing) if implemented else []
         enriched.append(item)
     return enriched
-
 
 class ProviderRegistry:
     """Maps declared provider selections to installed, tested adapters."""
