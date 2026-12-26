@@ -82,5 +82,57 @@ class ProviderRegistryTests(unittest.TestCase):
         self.assertFalse(status["available"])
 
 
+    def test_status_separates_unsupported_from_credentials(self):
+        from providers import enrich_capability_status
+        rows = [{
+            "capability": "audio_to_video", "provider": "some-vendor",
+            "state": "configured_unverified", "credential_present": True,
+            "available": False,
+        }]
+        result = enrich_capability_status(rows, environ={
+            "AI_USER_DAILY_BUDGET_USD": "1",
+        })[0]
+        self.assertEqual(result["implementation_state"], "unsupported")
+        self.assertEqual(result["state"], "unsupported")
+        self.assertFalse(result["available"])
+
+    def test_supported_provider_is_blocked_when_paid_budget_missing(self):
+        from providers import enrich_capability_status
+        rows = [{
+            "capability": "lyrics", "provider": "openai",
+            "state": "configured_unverified", "credential_present": True,
+            "available": False,
+        }]
+        result = enrich_capability_status(rows, environ={
+            "OPENAI_LYRICS_MODEL": "test-model",
+            "OPENAI_LYRICS_INPUT_USD_PER_MILLION_TOKENS": "1",
+            "OPENAI_LYRICS_OUTPUT_USD_PER_MILLION_TOKENS": "1",
+        })[0]
+        self.assertEqual(result["implementation_state"], "implemented")
+        self.assertEqual(result["state"], "paid_generation_disabled")
+        self.assertFalse(result["billing_ready"])
+
+    def test_supported_provider_reports_infrastructure_blockers(self):
+        from providers import enrich_capability_status
+        rows = [{
+            "capability": "lyrics", "provider": "openai",
+            "state": "configured_unverified", "credential_present": True,
+            "available": False,
+        }]
+        result = enrich_capability_status(rows, environ={
+            "OPENAI_LYRICS_MODEL": "test-model",
+            "OPENAI_LYRICS_INPUT_USD_PER_MILLION_TOKENS": "1",
+            "OPENAI_LYRICS_OUTPUT_USD_PER_MILLION_TOKENS": "1",
+            "AI_USER_DAILY_BUDGET_USD": "1",
+        })[0]
+        self.assertEqual(result["state"], "infrastructure_blocked")
+        self.assertIn("REDIS_URL", result["missing_infrastructure"])
+        self.assertFalse(result["available"])
+
+    def test_free_local_capabilities_are_independent_of_ai_credentials(self):
+        from providers import enrich_capability_status
+        self.assertEqual(enrich_capability_status([], environ={}), [])
+
+
 if __name__ == "__main__":
     unittest.main()
