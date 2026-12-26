@@ -1371,6 +1371,25 @@ async function loadCapabilities(){
             const state=document.createElement('b');
             state.textContent=item.state.replaceAll('_',' ');
             state.title=item.message||'';
+            state.setAttribute('aria-label', item.capability.replaceAll('_',' ')+': '+state.textContent);
+            if(item.state==='available') state.classList.add('status-ready');
+            else if(['unsupported','missing_credentials','paid_generation_disabled','pricing_unconfigured','infrastructure_blocked','dependency_missing'].includes(item.state)) state.classList.add('status-blocked');
+            if(item.billing_model==='free_local'){
+                const local=document.createElement('small');
+                local.className='capability-detail';
+                local.textContent='Free · local';
+                row.append(local);
+            }else if(item.implementation_state==='unsupported'){
+                const detail=document.createElement('small');
+                detail.className='capability-detail';
+                detail.textContent='No adapter installed';
+                row.append(detail);
+            }else if(item.state==='paid_generation_disabled'){
+                const detail=document.createElement('small');
+                detail.className='capability-detail';
+                detail.textContent='Paid provider locked';
+                row.append(detail);
+            }
             row.append(name,state);
             if(item.provider==='runway'){
                 const attribution=document.createElement('a');
