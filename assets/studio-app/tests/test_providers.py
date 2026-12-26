@@ -133,6 +133,42 @@ class ProviderRegistryTests(unittest.TestCase):
         from providers import enrich_capability_status
         self.assertEqual(enrich_capability_status([], environ={}), [])
 
+    def test_implemented_capability_without_provider_selection_is_not_unsupported(self):
+        from providers import enrich_capability_status
+        result = enrich_capability_status([{
+            "capability": "lyrics", "provider": "none",
+            "state": "unconfigured", "credential_present": False,
+            "available": False,
+        }], environ={})[0]
+        self.assertEqual(result["implementation_state"], "implemented")
+        self.assertEqual(result["state"], "unconfigured")
+
+    def test_supported_capability_requires_all_pricing_and_infrastructure_gates(self):
+        from providers import enrich_capability_status
+        env = {
+            "OPENAI_LYRICS_MODEL": "test-model",
+            "OPENAI_LYRICS_INPUT_USD_PER_MILLION_TOKENS": "1",
+            "OPENAI_LYRICS_OUTPUT_USD_PER_MILLION_TOKENS": "1",
+            "AI_USER_DAILY_BUDGET_USD": "1",
+            "DATABASE_URL": "postgresql://test",
+            "REDIS_URL": "redis://test",
+            "STORAGE_PROVIDER": "s3",
+            "S3_ENDPOINT_URL": "https://s3.example.test",
+            "S3_REGION": "test",
+            "S3_BUCKET": "private-test",
+            "S3_ACCESS_KEY_ID": "test",
+            "S3_SECRET_ACCESS_KEY": "test",
+            "MAX_USER_STORAGE_BYTES": "1024",
+        }
+        result = enrich_capability_status([{
+            "capability": "lyrics", "provider": "openai",
+            "state": "configured_unverified", "credential_present": True,
+            "available": False,
+        }], environ=env)[0]
+        self.assertEqual(result["state"], "configured_unverified")
+        self.assertTrue(result["billing_ready"])
+        self.assertFalse(result["available"])
+
 
 if __name__ == "__main__":
     unittest.main()
