@@ -81,6 +81,7 @@ def health():
 @app.get("/api/capabilities")
 def provider_capabilities():
     """Expose provider configuration state without exposing credentials."""
+    from providers import enrich_capability_status
     rows = [
         item for item in build_provider_registry().status()
         if item["capability"] not in {"transcription", "alignment"}
@@ -110,6 +111,52 @@ def provider_capabilities():
             "message": message,
             "supported_capabilities": [capability] if provider == "elevenlabs" else [],
         })
+    rows = enrich_capability_status(rows)
+    rows.extend([
+        {
+            "capability": "local_lyrics_template", "provider": "local",
+            "state": "available", "implementation_state": "implemented",
+            "configuration_state": "available", "credential_present": False,
+            "billing_model": "free_local", "billing_ready": True, "available": True,
+            "message": "Built-in English lyrics template generator; no external AI request.",
+            "supported_capabilities": ["lyrics_template"],
+        },
+        {
+            "capability": "human_vocal_recording", "provider": "browser",
+            "state": "available", "implementation_state": "implemented",
+            "configuration_state": "available", "credential_present": False,
+            "billing_model": "free_local", "billing_ready": True, "available": True,
+            "message": "Real microphone capture through browser MediaRecorder; no synthetic voice.",
+            "supported_capabilities": ["microphone_recording"],
+        },
+        {
+            "capability": "local_audio_editing", "provider": "browser",
+            "state": "available", "implementation_state": "implemented",
+            "configuration_state": "available", "credential_present": False,
+            "billing_model": "free_local", "billing_ready": True, "available": True,
+            "message": "Browser-based editing and WAV export; advanced mastering features are not included.",
+            "supported_capabilities": ["audio_editing", "wav_export"],
+        },
+        {
+            "capability": "local_audio_visualizer", "provider": "browser",
+            "state": "available", "implementation_state": "implemented",
+            "configuration_state": "available", "credential_present": False,
+            "billing_model": "free_local", "billing_ready": True, "available": True,
+            "message": "Local waveform-reactive WebM visualizer; not AI audio-to-video.",
+            "supported_capabilities": ["audio_visualizer"],
+        },
+        {
+            "capability": "ffmpeg_rendering", "provider": "ffmpeg",
+            "state": "available" if shutil.which("ffmpeg") else "dependency_missing",
+            "implementation_state": "implemented",
+            "configuration_state": "available" if shutil.which("ffmpeg") else "dependency_missing",
+            "credential_present": False, "billing_model": "free_local",
+            "billing_ready": True, "available": bool(shutil.which("ffmpeg")),
+            "message": "Local FFmpeg rendering; advanced timeline effects are not included."
+                if shutil.which("ffmpeg") else "FFmpeg executable is missing from the server image.",
+            "supported_capabilities": ["mp4_rendering"],
+        },
+    ])
     return {"capabilities": rows}
 
 
