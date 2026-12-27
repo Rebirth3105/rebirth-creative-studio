@@ -268,5 +268,25 @@ class S3MediaStorage:
 
     @staticmethod
     def _validate_key(key: str) -> None:
-        if not isinstance(key, str) or not key.startswith("users/") or ".." in key or key.startswith("/"):
+        # Accept only keys produced by make_object_key. Checking path segments
+        # prevents traversal, ambiguous separators, and cross-namespace keys.
+        if not isinstance(key, str):
+            raise ValueError("Invalid private media object key.")
+        parts = key.split("/")
+        if len(parts) != 6 or parts[0] != "users" or parts[2] != "projects":
+            raise ValueError("Invalid private media object key.")
+        try:
+            owner = uuid.UUID(parts[1])
+            if str(owner) != parts[1]:
+                raise ValueError("Invalid private media object key.")
+            if parts[3] != "unassigned":
+                project = uuid.UUID(parts[3])
+                if str(project) != parts[3]:
+                    raise ValueError("Invalid private media object key.")
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("Invalid private media object key.") from exc
+        if parts[4] not in ALLOWED_KINDS:
+            raise ValueError("Invalid private media object key.")
+        match = re.fullmatch(r"([0-9a-f]{32})\\.([a-z0-9]{1,8})", parts[5])
+        if not match or match.group(2) not in set(EXTENSIONS.values()):
             raise ValueError("Invalid private media object key.")
