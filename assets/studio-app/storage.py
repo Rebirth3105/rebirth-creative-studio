@@ -177,7 +177,7 @@ class S3MediaStorage:
                     raise ValueError("Media stream must yield binary content.")
                 actual_size += len(chunk)
                 if actual_size > size_bytes:
-                    raise ValueError("Media stream exceeds its declared size.")
+                    raise ValueError("Media stream size or SHA-256 does not match its declaration (stream exceeds declared size).")
                 digest.update(chunk)
             if actual_size != size_bytes or digest.hexdigest() != sha256:
                 raise ValueError("Media stream size or SHA-256 does not match its declaration.")
