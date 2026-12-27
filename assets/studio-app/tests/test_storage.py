@@ -90,6 +90,57 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(result["size_bytes"], len(body))
 
 
+
+    def test_put_fileobj_rejects_size_or_digest_mismatch_before_upload(self):
+        import hashlib
+        from io import BytesIO
+        from storage import S3MediaStorage
+
+        class FakeClient:
+            called = False
+
+            def put_object(self, **kwargs):
+                self.called = True
+
+        body = b"trusted-bytes"
+        client = FakeClient()
+        storage = S3MediaStorage(
+            config=S3Config(bucket="private-media", region="us-east-1"),
+            client=client,
+        )
+        owner = str(uuid.uuid4())
+        with self.assertRaisesRegex(ValueError, "size or SHA-256"):
+            storage.put_fileobj(
+                owner, None, "generated_video", "video/mp4",
+                BytesIO(body), len(body), hashlib.sha256(b"different").hexdigest(),
+            )
+        self.assertFalse(client.called)
+
+        with self.assertRaisesRegex(ValueError, "size or SHA-256"):
+            storage.put_fileobj(
+                owner, None, "generated_video", "video/mp4",
+                BytesIO(body), len(body) - 1, hashlib.sha256(body).hexdigest(),
+            )
+        self.assertFalse(client.called)
+
+    def test_put_fileobj_rejects_non_hex_digest(self):
+        from io import BytesIO
+        from storage import S3MediaStorage
+
+        class FakeClient:
+            def put_object(self, **kwargs):
+                raise AssertionError("Upload must not be attempted")
+
+        storage = S3MediaStorage(
+            config=S3Config(bucket="private-media", region="us-east-1"),
+            client=FakeClient(),
+        )
+        with self.assertRaisesRegex(ValueError, "hexadecimal"):
+            storage.put_fileobj(
+                str(uuid.uuid4()), None, "generated_video", "video/mp4",
+                BytesIO(b"video"), 5, "z" * 64,
+            )
+
     def test_verify_uploaded_object_streams_hash_and_checks_magic_bytes(self):
         import hashlib
         from io import BytesIO
