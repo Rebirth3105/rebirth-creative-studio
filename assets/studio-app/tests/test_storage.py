@@ -185,6 +185,31 @@ class StorageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match"):
             storage.verify_uploaded_object(key, len(content), "audio/mpeg")
 
+    def test_private_object_key_validation_rejects_malformed_paths(self):
+        from storage import S3MediaStorage
+
+        owner = str(uuid.uuid4())
+        project = str(uuid.uuid4())
+        valid = f"users/{owner}/projects/{project}/source_audio/{'a' * 32}.mp3"
+        S3MediaStorage._validate_key(valid)
+        S3MediaStorage._validate_key(
+            f"users/{owner}/projects/unassigned/render/{'b' * 32}.mp4"
+        )
+
+        invalid_keys = [
+            f"users/{owner}/projects/{project}/source_audio/../secret.mp3",
+            f"users/{owner}/projects/{project}/source_audio/{'a' * 32}.exe",
+            f"users/{owner}/projects/{project}/unknown/{'a' * 32}.mp3",
+            f"users/not-a-uuid/projects/{project}/source_audio/{'a' * 32}.mp3",
+            f"users/{owner}/projects/not-a-uuid/source_audio/{'a' * 32}.mp3",
+            f"users/{owner}/projects/{project}/source_audio/{'a' * 32}.mp3/extra",
+            f"users//projects/{project}/source_audio/{'a' * 32}.mp3",
+            f"/users/{owner}/projects/{project}/source_audio/{'a' * 32}.mp3",
+        ]
+        for key in invalid_keys:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                S3MediaStorage._validate_key(key)
+
     def test_invalid_owner_and_kind_are_rejected(self):
         with self.assertRaises(ValueError):
             make_object_key("../owner", None, "source_audio", "mp3")
