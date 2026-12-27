@@ -217,5 +217,35 @@ class StorageTests(unittest.TestCase):
             make_object_key(str(uuid.uuid4()), None, "unknown", "mp3")
 
 
+    def test_presigned_upload_expiry_is_clamped_and_size_is_exact(self):
+        from storage import S3MediaStorage
+
+        class FakeClient:
+            def generate_presigned_post(self, **kwargs):
+                self.kwargs = kwargs
+                return {"url": "https://private.example/upload", "fields": {"key": kwargs["Key"]}}
+
+        client = FakeClient()
+        storage = S3MediaStorage(
+            config=S3Config(bucket="private-media", region="us-east-1"),
+            client=client,
+        )
+        owner = str(uuid.uuid4())
+        project = str(uuid.uuid4())
+        short = storage.create_upload_form(
+            owner, project, "source_audio", "audio/mpeg", 2048, expires_seconds=1
+        )
+        self.assertEqual(short["expires_in"], 60)
+        self.assertEqual(client.kwargs["ExpiresIn"], 60)
+        self.assertIn(["content-length-range", 2048, 2048], client.kwargs["Conditions"])
+        self.assertEqual(client.kwargs["Fields"]["x-amz-server-side-encryption"], "AES256")
+
+        long = storage.create_upload_form(
+            owner, project, "source_audio", "audio/mpeg", 2048, expires_seconds=3600
+        )
+        self.assertEqual(long["expires_in"], 900)
+        self.assertEqual(client.kwargs["ExpiresIn"], 900)
+
+
 if __name__ == "__main__":
     unittest.main()
