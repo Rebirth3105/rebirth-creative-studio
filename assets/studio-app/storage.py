@@ -287,6 +287,6 @@ class S3MediaStorage:
             raise ValueError("Invalid private media object key.") from exc
         if parts[4] not in ALLOWED_KINDS:
             raise ValueError("Invalid private media object key.")
-        match = re.fullmatch(r"([0-9a-f]{32})\\.([a-z0-9]{1,8})", parts[5])
+        match = re.fullmatch(r"([0-9a-f]{32})\.([a-z0-9]{1,8})", parts[5])
         if not match or match.group(2) not in set(EXTENSIONS.values()):
             raise ValueError("Invalid private media object key.")
