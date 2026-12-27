@@ -163,10 +163,28 @@ class S3MediaStorage:
         content_type: str, body: Any, size_bytes: int, sha256: str,
     ) -> dict[str, Any]:
         extension = validate_upload(kind, content_type, size_bytes)
-        if not isinstance(sha256, str) or len(sha256) != 64:
-            raise ValueError("A SHA-256 content digest is required.")
+        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            raise ValueError("A valid hexadecimal SHA-256 content digest is required.")
+        try:
+            body.seek(0)
+            digest = hashlib.sha256()
+            actual_size = 0
+            while True:
+                chunk = body.read(1024 * 1024)
+                if not chunk:
+                    break
+                if not isinstance(chunk, bytes):
+                    raise ValueError("Media stream must yield binary content.")
+                actual_size += len(chunk)
+                if actual_size > size_bytes:
+                    raise ValueError("Media stream exceeds its declared size.")
+                digest.update(chunk)
+            if actual_size != size_bytes or digest.hexdigest() != sha256:
+                raise ValueError("Media stream size or SHA-256 does not match its declaration.")
+            body.seek(0)
+        except (AttributeError, OSError) as exc:
+            raise ValueError("Media stream must be seekable and readable.") from exc
         key = make_object_key(owner_id, project_id, kind, extension)
-        body.seek(0)
         self.client.put_object(
             Bucket=self.config.bucket,
             Key=key,
