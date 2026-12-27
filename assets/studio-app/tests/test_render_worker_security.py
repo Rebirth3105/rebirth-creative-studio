@@ -43,7 +43,7 @@ class RenderWorkerOwnershipTests(unittest.TestCase):
             db.add(Asset(
                 id=self.foreign_asset_id,
                 owner_id=self.foreign_owner_id,
-                project_id=same_owner_other_project_id,
+                project_id=self.foreign_project_id,
                 kind="source_video",
                 storage_key=(
                     f"users/{self.foreign_owner_id}/projects/{self.foreign_project_id}/"
@@ -98,7 +98,7 @@ class RenderWorkerOwnershipTests(unittest.TestCase):
             db.add(Asset(
                 id=same_owner_other_project_asset_id,
                 owner_id=self.owner_id,
-                project_id=self.foreign_project_id,
+                project_id=same_owner_other_project_id,
                 kind="source_video",
                 storage_key=(
                     f"users/{self.owner_id}/projects/{same_owner_other_project_id}/"
