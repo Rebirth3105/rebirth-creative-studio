@@ -23,7 +23,7 @@ jobs:
       - name: Install FFmpeg integration-test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y ffmpeg redis-server
       - name: Compile application modules
         working-directory: assets/studio-app
         run: python -m compileall -q .
