@@ -85,6 +85,25 @@ class RenderRecoveryTests(unittest.TestCase):
             row = session.get(ProviderJob, self.job_id)
             self.assertEqual(row.state, "RUNNING")
 
+    def test_active_prior_recovery_job_is_never_duplicated(self):
+        with self.factory() as session:
+            row = session.get(ProviderJob, self.job_id)
+            row.state = "QUEUED"
+            row.updated_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+            row.result_json = {"render_recovery_count": 1}
+            session.commit()
+        active_recovery = Mock()
+        active_recovery.get_status.return_value = "started"
+        queue = Mock()
+        queue.fetch_job.side_effect = [None, active_recovery]
+        counts = self._run(queue)
+        self.assertEqual(counts["active"], 1)
+        queue.enqueue.assert_not_called()
+        self.assertEqual(
+            [call.args[0] for call in queue.fetch_job.call_args_list],
+            [f"rebirth-render-{self.job_id}", f"rebirth-render-{self.job_id}-recovery-1"],
+        )
+
     def test_orphaned_started_rq_job_is_recovered_after_worker_timeout(self):
         queue = Mock()
         orphaned = Mock()
