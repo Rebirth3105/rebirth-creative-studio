@@ -43,7 +43,7 @@ class RenderWorkerOwnershipTests(unittest.TestCase):
             db.add(Asset(
                 id=self.foreign_asset_id,
                 owner_id=self.foreign_owner_id,
-                project_id=self.foreign_project_id,
+                project_id=same_owner_other_project_id,
                 kind="source_video",
                 storage_key=(
                     f"users/{self.foreign_owner_id}/projects/{self.foreign_project_id}/"
@@ -87,9 +87,10 @@ class RenderWorkerOwnershipTests(unittest.TestCase):
 
     def test_worker_rejects_asset_from_different_project_even_for_same_owner(self):
         same_owner_other_project_asset_id = uuid.uuid4()
+        same_owner_other_project_id = uuid.uuid4()
         with self.factory() as db:
             db.add(Project(
-                id=self.foreign_project_id,
+                id=same_owner_other_project_id,
                 owner_id=self.owner_id,
                 title="Second owner project",
                 manifest={},
@@ -100,7 +101,7 @@ class RenderWorkerOwnershipTests(unittest.TestCase):
                 project_id=self.foreign_project_id,
                 kind="source_video",
                 storage_key=(
-                    f"users/{self.owner_id}/projects/{self.foreign_project_id}/"
+                    f"users/{self.owner_id}/projects/{same_owner_other_project_id}/"
                     f"source_video/{uuid.uuid4().hex}.mp4"
                 ),
                 mime_type="video/mp4",
