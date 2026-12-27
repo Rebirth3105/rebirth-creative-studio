@@ -159,7 +159,7 @@ class StorageTests(unittest.TestCase):
             config=S3Config(bucket="private-media", region="us-east-1"),
             client=FakeClient(),
         )
-        key = f"users/{uuid.uuid4()}/projects/unassigned/source_audio/file.mp3"
+        key = f"users/{uuid.uuid4()}/projects/unassigned/source_audio/{uuid.uuid4().hex}.mp3"
         verified = storage.verify_uploaded_object(key, len(content), "audio/mpeg")
         self.assertEqual(verified["sha256"], hashlib.sha256(content).hexdigest())
         self.assertEqual(verified["size_bytes"], len(content))
@@ -181,7 +181,7 @@ class StorageTests(unittest.TestCase):
             config=S3Config(bucket="private-media", region="us-east-1"),
             client=FakeClient(),
         )
-        key = f"users/{uuid.uuid4()}/projects/unassigned/source_audio/file.mp3"
+        key = f"users/{uuid.uuid4()}/projects/unassigned/source_audio/{uuid.uuid4().hex}.mp3"
         with self.assertRaisesRegex(ValueError, "does not match"):
             storage.verify_uploaded_object(key, len(content), "audio/mpeg")
 
