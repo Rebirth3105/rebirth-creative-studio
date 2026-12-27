@@ -10,7 +10,6 @@ import time
 import unittest
 import uuid
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
 
 from redis import Redis
 from rq import Queue
@@ -97,12 +96,11 @@ class RedisRenderRestartAcceptance(unittest.TestCase):
         self.engine.dispose()
 
     def _reconcile(self, now):
-        with patch("worker.render_job_failure_callback"):
-            return reconcile_stale_render_jobs(
-                engine=self.engine,
-                redis_url=self.redis_url,
-                now=now,
-            )
+        return reconcile_stale_render_jobs(
+            engine=self.engine,
+            redis_url=self.redis_url,
+            now=now,
+        )
 
     def test_worker_restart_recovers_once_and_survives_second_restart(self):
         original_id = f"rebirth-render-{self.job_id}"
