@@ -225,25 +225,3 @@ class AssetAccessTests(unittest.IsolatedAsyncioTestCase):
 if __name__ == "__main__":
     unittest.main()
 
-
-    async def test_other_user_cannot_create_upload_intent_for_foreign_project(self):
-        csrf = self.other.cookies.get("rebirth_csrf")
-        response = await self.other.post(
-            "/api/assets/upload-intents",
-            headers={"X-CSRF-Token": csrf},
-            json={
-                "project_id": self.project_id,
-                "kind": "source_audio",
-                "content_type": "audio/mpeg",
-                "size_bytes": 512,
-                "rights_confirmed": True,
-            },
-        )
-        self.assertEqual(response.status_code, 404)
-        self.assertNotIn("asset_id", response.json())
-
-    async def test_other_user_cannot_read_foreign_asset_metadata_or_download(self):
-        metadata = await self.other.get("/api/assets/" + self.asset_id)
-        download = await self.other.get("/api/assets/" + self.asset_id + "/download")
-        self.assertEqual(metadata.status_code, 404)
-        self.assertEqual(download.status_code, 404)
