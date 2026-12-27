@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from providers import Capability, ProviderRegistry
 
@@ -15,7 +16,6 @@ class ProviderRegistryTests(unittest.TestCase):
         status = next(item for item in registry.status() if item["capability"] == "singing_vocals")
         self.assertEqual(status["state"], "missing_credentials")
         self.assertFalse(status["available"])
-
 
     def test_provider_specific_key_is_recognized_without_exposing_it(self):
         class Adapter:
@@ -43,7 +43,6 @@ class ProviderRegistryTests(unittest.TestCase):
         self.assertEqual(status["state"], "configured_unverified")
         self.assertNotIn("do-not-expose-this", repr(status))
         self.assertFalse(status["available"])
-
 
     def test_runway_secret_is_recognized_without_exposure(self):
         class Adapter:
@@ -80,7 +79,6 @@ class ProviderRegistryTests(unittest.TestCase):
         self.assertEqual(status["state"], "adapter_unavailable")
         self.assertNotIn("never-return-this-secret", repr(status))
         self.assertFalse(status["available"])
-
 
     def test_status_separates_unsupported_from_credentials(self):
         from providers import enrich_capability_status
@@ -168,6 +166,17 @@ class ProviderRegistryTests(unittest.TestCase):
         self.assertEqual(result["state"], "configured_unverified")
         self.assertTrue(result["billing_ready"])
         self.assertFalse(result["available"])
+
+    def test_builtin_adapters_are_registered_without_credentials(self):
+        from provider_adapters import build_provider_registry
+        with patch.dict("os.environ", {}, clear=True):
+            registry = build_provider_registry()
+            self.assertIsNotNone(registry.get_adapter("elevenlabs"))
+            self.assertIsNotNone(registry.get_adapter("runway"))
+            self.assertIsNotNone(registry.get_adapter("openai"))
+            statuses = registry.status()
+            self.assertTrue(all(item["state"] == "unconfigured" for item in statuses))
+            self.assertTrue(all(item["available"] is False for item in statuses))
 
 
 if __name__ == "__main__":
