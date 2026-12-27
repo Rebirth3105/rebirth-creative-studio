@@ -74,22 +74,35 @@ def reconcile_stale_render_jobs(
                 age = current - updated
                 stale_after = QUEUED_STALE_AFTER if row.state == "QUEUED" else RUNNING_STALE_AFTER
 
-                # Inspect RQ before the age cutoff. A recent database timestamp
-                # must not hide a live queue entry from the duplicate guard.
+                # Check the original ID and every previously issued recovery ID.
+                # Otherwise a second restart can miss a live recovery job and
+                # enqueue another copy of the same durable render.
                 original_id = f"rebirth-render-{row.id}"
-                existing = queue.fetch_job(original_id)
-                status = _status(existing)
-                if status in ACTIVE_RQ_STATES:
-                    # A STARTED job older than the worker's hard timeout plus
-                    # grace is presumed orphaned; other active states are safe.
+                result_data = dict(row.result_json or {})
+                try:
+                    recovery_count = max(0, int(result_data.get("render_recovery_count", 0)))
+                except (TypeError, ValueError):
+                    recovery_count = 0
+                known_ids = [original_id] + [
+                    f"{original_id}-recovery-{number}"
+                    for number in range(1, recovery_count + 1)
+                ]
+                active_job_found = False
+                for rq_id in known_ids:
+                    status = _status(queue.fetch_job(rq_id))
+                    if status not in ACTIVE_RQ_STATES:
+                        continue
+                    # A started task may be orphaned only after the worker's
+                    # hard timeout plus grace, regardless of its DB state label.
                     orphaned_started = (
-                        status == "started"
-                        and row.state in {"RUNNING", "VALIDATING"}
-                        and age >= RUNNING_STALE_AFTER
+                        status == "started" and age >= RUNNING_STALE_AFTER
                     )
                     if not orphaned_started:
-                        counts["active"] += 1
-                        continue
+                        active_job_found = True
+                        break
+                if active_job_found:
+                    counts["active"] += 1
+                    continue
 
                 if age < stale_after:
                     counts["too_recent"] += 1
@@ -97,8 +110,7 @@ def reconcile_stale_render_jobs(
 
                 # Use monotonically increasing recovery IDs; never overwrite a
                 # possibly retained failed/finished RQ job record.
-                result_data = dict(row.result_json or {})
-                recovery_number = int(result_data.get("render_recovery_count", 0)) + 1
+                recovery_number = recovery_count + 1
                 recovery_rq_id = f"{original_id}-recovery-{recovery_number}"
                 queue.enqueue(
                     "worker.process_render_job",
