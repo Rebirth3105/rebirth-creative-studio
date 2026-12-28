@@ -5,6 +5,25 @@ from storage import S3Config, make_object_key, validate_upload
 
 
 class StorageTests(unittest.TestCase):
+    def test_tigris_client_forces_virtual_hosted_bucket_addressing(self):
+        from unittest.mock import patch
+        from storage import S3MediaStorage
+
+        config = S3Config(
+            bucket="private-media",
+            region="auto",
+            endpoint_url="https://t3.storage.dev",
+            access_key_id="tid_test",
+            secret_access_key="tsec_test",
+        )
+        with patch("boto3.client") as make_client:
+            S3MediaStorage(config=config)
+        kwargs = make_client.call_args.kwargs
+        self.assertEqual(kwargs["endpoint_url"], "https://t3.storage.dev")
+        self.assertEqual(kwargs["region_name"], "auto")
+        self.assertEqual(kwargs["config"].s3["addressing_style"], "virtual")
+        self.assertEqual(kwargs["aws_access_key_id"], "tid_test")
+
     def test_s3_config_requires_bucket_and_region(self):
         with self.assertRaises(RuntimeError):
             S3Config.from_env({"STORAGE_PROVIDER": "s3"})
