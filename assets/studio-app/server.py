@@ -44,6 +44,19 @@ if allowed_origins:
 async def validate_runtime_configuration():
     for warning in validate_startup_configuration():
         logging.getLogger("rebirth.config").warning(warning)
+    # Non-fatal storage probe: expose actionable S3 error codes without secrets.
+    try:
+        S3MediaStorage().assert_ready()
+        logging.getLogger("rebirth.storage").info("Private S3 storage startup probe passed.")
+    except Exception as exc:
+        response = getattr(exc, "response", {}) or {}
+        error = response.get("Error", {}) if isinstance(response, dict) else {}
+        metadata = response.get("ResponseMetadata", {}) if isinstance(response, dict) else {}
+        logging.getLogger("rebirth.storage").warning(
+            "Private S3 startup probe failed: exception=%s code=%s http_status=%s",
+            type(exc).__name__, error.get("Code", "unavailable"),
+            metadata.get("HTTPStatusCode", "unavailable"),
+        )
     # Recovery is best-effort: local/free mode can run without PostgreSQL/Redis.
     # The scanner only requeues stale render records and skips active RQ jobs.
     from render_recovery import reconcile_on_startup
