@@ -14,6 +14,7 @@ from jobs import router as jobs_router
 from assets import router as assets_router
 from transcription import router as transcription_router, _api_key as speech_api_key
 from startup_config import validate_startup_configuration
+from storage import S3MediaStorage
 import tempfile
 import subprocess
 import shutil
@@ -63,6 +64,24 @@ def home():
 
 
 # ---------------- HEALTH CHECK ----------------
+
+@app.get("/api/health/storage")
+def storage_health():
+    """Non-secret readiness probe for the configured private S3-compatible bucket."""
+    try:
+        S3MediaStorage().assert_ready()
+        return {"status": "ok", "private_storage": "available"}
+    except Exception as exc:
+        # Never return endpoint, bucket, credentials, or provider response details.
+        logging.getLogger("rebirth.storage").warning(
+            "Private storage readiness probe failed (%s).", type(exc).__name__
+        )
+        raise HTTPException(503, detail={
+            "status": "unavailable",
+            "private_storage": "unavailable",
+            "reason": type(exc).__name__,
+        })
+
 
 @app.get("/api/health")
 def health():
