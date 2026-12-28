@@ -44,18 +44,42 @@ if allowed_origins:
 async def validate_runtime_configuration():
     for warning in validate_startup_configuration():
         logging.getLogger("rebirth.config").warning(warning)
-    # Non-fatal storage probe: expose actionable S3 error codes without secrets.
+    # Non-fatal storage probe: report safe network diagnostics without credentials.
+    storage = None
     try:
-        S3MediaStorage().assert_ready()
+        storage = S3MediaStorage()
+        storage.assert_ready()
         logging.getLogger("rebirth.storage").info("Private S3 storage startup probe passed.")
     except Exception as exc:
         response = getattr(exc, "response", {}) or {}
         error = response.get("Error", {}) if isinstance(response, dict) else {}
         metadata = response.get("ResponseMetadata", {}) if isinstance(response, dict) else {}
+        endpoint_host = "unavailable"
+        bucket_host = "unavailable"
+        dns_result = "not_checked"
+        dns_error = "none"
+        try:
+            from urllib.parse import urlsplit
+            import socket
+            endpoint = storage.config.endpoint_url if storage else None
+            endpoint_host = urlsplit(endpoint).hostname if endpoint else "default"
+            if endpoint_host and endpoint_host != "default":
+                bucket_host = f"{storage.config.bucket}.{endpoint_host}"
+                socket.getaddrinfo(bucket_host, 443, type=socket.SOCK_STREAM)
+                dns_result = "resolved"
+            else:
+                dns_result = "no_custom_endpoint"
+        except Exception as dns_exc:
+            dns_result = "failed"
+            dns_error = type(dns_exc).__name__
+        cause = getattr(exc, "__cause__", None)
         logging.getLogger("rebirth.storage").warning(
-            "Private S3 startup probe failed: exception=%s code=%s http_status=%s",
+            "Private S3 startup probe failed: exception=%s code=%s http_status=%s "
+            "endpoint_host=%s bucket_host=%s bucket_dns=%s dns_error=%s cause=%s",
             type(exc).__name__, error.get("Code", "unavailable"),
-            metadata.get("HTTPStatusCode", "unavailable"),
+            metadata.get("HTTPStatusCode", "unavailable"), endpoint_host,
+            bucket_host, dns_result, dns_error,
+            type(cause).__name__ if cause else "unavailable",
         )
     # Recovery is best-effort: local/free mode can run without PostgreSQL/Redis.
     # The scanner only requeues stale render records and skips active RQ jobs.
