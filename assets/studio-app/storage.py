@@ -99,7 +99,14 @@ class S3MediaStorage:
         self.config = config or S3Config.from_env()
         if client is None:
             import boto3
-            kwargs: dict[str, Any] = {"region_name": self.config.region}
+            from botocore.config import Config
+            kwargs: dict[str, Any] = {
+                "region_name": self.config.region,
+                # Tigris requires virtual-hosted addressing for buckets created
+                # after 2025-02-19. Boto3's endpoint auto-detection can fall back
+                # to path-style for custom endpoints, which Tigris rejects.
+                "config": Config(s3={"addressing_style": "virtual"}),
+            }
             if self.config.endpoint_url:
                 kwargs["endpoint_url"] = self.config.endpoint_url
             if self.config.access_key_id and self.config.secret_access_key:
