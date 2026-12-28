@@ -11,4 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uvicorn server:app --host 0.0.0.0 --port ${PORT:-8000}"]
+# Apply versioned schema changes on the staging web service before accepting
+# traffic. This Dockerfile is used by the feature-branch staging service;
+# production remains on main and is not changed by this commit.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn server:app --host 0.0.0.0 --port ${PORT:-8000}"]
