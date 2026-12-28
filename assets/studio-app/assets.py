@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import hashlib
 import hmac
+import logging
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -387,7 +388,10 @@ def create_upload_intent(body: UploadIntentRequest, request: Request,
     try:
         storage = S3MediaStorage()
         storage.assert_ready()
-    except Exception:
+    except Exception as exc:
+        logging.getLogger("rebirth.storage").warning(
+            "Upload-intent storage preflight failed (%s).", type(exc).__name__
+        )
         raise HTTPException(503, "Private media storage is unavailable.")
 
     expired_before = datetime.now(timezone.utc) - timedelta(minutes=15)
